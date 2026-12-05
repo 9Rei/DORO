@@ -103,6 +103,7 @@ window.subjects = {
   tabs: ["questions", "problems", "tests"],
     topics: [
       { num: "9.5", title: "Экзамен: педиатрия", steps: ["Файл содержит вопросы и задачи экзамена", "Эксклюзивный файл для Института педиатрии"], date: "2027-05-23", file: "content/biochem/БХ_ЭКЗ.md" },
+      { num: "5.1", title: "Строение, переваривание, всасывание и транспорт липидов", steps: ["Прочитать вопросы, задачи, тесты", "Решить тесты"], date: "2026-12-05", file: "content/biochem/БХ_5.1.md" },
       { num: "4.3", title: "Коллоквиум по разделу: Биохимия углеводов", steps: ["Прочитать основной файл", "Прочитать файл с задачами"], date: "2026-11-28", file: "content/biochem/БХ_4.3.md" },
       { num: "4.2", title: "Пентозофосфатный путь, глюкуронатный, полиольный. Регуляция глюкозы в крови", steps: ["Прочитать вопросы, задачи, тесты", "Решить тесты", "После 13 вопроса идет 17 - как на Moodle, это не ошибка"], date: "2026-11-22", file: "content/biochem/БХ_4.2.md" },
       { num: "4.1", title: "Строение, переваривание, всасывание углеводов. Метаболизм гликогена, гликолиз, глюконеогенез", steps: ["Прочитать вопросы, задачи, тесты", "Решить тесты"], date: "2026-11-14", file: "content/biochem/БХ_4.1.md" },
@@ -179,6 +180,22 @@ window.subjects = {
     ]
   }
 };
+
+// ============================================================
+// ГЛОБАЛЬНАЯ СТАТИСТИКА ДЛЯ ШАПКИ
+// ============================================================
+
+// 1. Считаем общее количество тем локально
+function countTotalTopics() {
+  if (!window.subjects) return 0;
+  let total = 0;
+  for (const key in window.subjects) {
+    if (window.subjects[key].topics) {
+      total += window.subjects[key].topics.length;
+    }
+  }
+  return total;
+}
 
 // ============================================================
 // ГЛОБАЛЬНАЯ СТАТИСТИКА ДЛЯ ШАПКИ
@@ -580,7 +597,12 @@ function renderTopicContent(raw) {
   };
   const flushAll = () => { flushPara(); flushList(); flushBlockquote(); };
 
-  function inlineMd(s) {
+function inlineMd(s) {
+  const _mathStore = [];
+  s = String(s).replace(/\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g, (m) => {
+    _mathStore.push(m);
+    return '\u0000M' + (_mathStore.length - 1) + '\u0000';
+  });
     if (s == null) return '';
     const PH = {
       BR: '\u0000BR\u0000', NBSP: '\u0000NBSP\u0000',
@@ -644,6 +666,7 @@ function renderTopicContent(raw) {
     s = s.replace(/\u0000ABBRO\u0000\u0000ABBRT\u0000([^\u0000]*)\u0000/g, '<abbr title="$1">');
     s = s.replace(new RegExp(PH.ABBR_O, 'g'), '<abbr>');
     s = s.replace(new RegExp(PH.ABBR_C, 'g'), '</abbr>');
+    s = s.replace(/\u0000M(\d+)\u0000/g, (_, i) => _mathStore[+i]);
     return s;
   }
 
@@ -760,6 +783,18 @@ function renderTopicContent(raw) {
 // ============================================================
 let _renderToken = 0;
 
+function typesetMathIn(container) {
+  if (window.MathJax && MathJax.typesetPromise) {
+    MathJax.typesetPromise([container]).catch(err => console.warn('MathJax:', err));
+  }
+}
+
+function typesetMathIn(container) {
+  if (window.MathJax && MathJax.typesetPromise) {
+    MathJax.typesetPromise([container]).catch(err => console.warn('MathJax:', err));
+  }
+}
+
 function renderHtmlInChunks(container, htmlString, options) {
   options = options || {};
   const chunkSize = options.chunkSize || 30;
@@ -771,17 +806,16 @@ function renderHtmlInChunks(container, htmlString, options) {
   const nodes = Array.from(tmp.childNodes);
 
   container.innerHTML = '';
-  if (!nodes.length) {
-    if (onDone && myToken === _renderToken) onDone();
+  if (nodes.length <= chunkSize * 2) {
+    container.appendChild(tmp);
+    if (myToken === _renderToken) {
+      typesetMathIn(container);
+      if (onDone) onDone();
+    }
     return;
   }
 
-  // Короткие темы — вставляем сразу, без разбивки
-  if (nodes.length <= chunkSize * 2) {
-    container.appendChild(tmp);
-    if (onDone && myToken === _renderToken) onDone();
-    return;
-  }
+
 
   let i = 0;
   function step() {
@@ -797,8 +831,9 @@ function renderHtmlInChunks(container, htmlString, options) {
       } else {
         setTimeout(step, 0);
       }
-    } else if (onDone && myToken === _renderToken) {
-      onDone();
+    } else if (myToken === _renderToken) {
+      typesetMathIn(container);
+      if (onDone) onDone();
     }
   }
   step();
