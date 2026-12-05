@@ -181,7 +181,6 @@ window.subjects = {
     ]
   }
 };
-
 // ============================================================
 // ГЛОБАЛЬНАЯ СТАТИСТИКА ДЛЯ ШАПКИ
 // ============================================================
@@ -527,6 +526,7 @@ function toDateKey(d) {
 // ============================================================
 //  ДЛИНА ТЕМЫ БЕЗ БЛОКА «ТЕСТЫ»
 // ============================================================
+
 function getTheoryCharCount(raw) {
   if (!raw) return 0;
   // Заголовок секции тестов: ## Тесты / # Тест / ### Тестирование ...
@@ -536,12 +536,28 @@ function getTheoryCharCount(raw) {
   // Если до тестов есть «Вопросы»/«Задачи» — они считаются, это норм (это теория)
   return cut.trim().length;
 }
+// ============================================================
+//  ПЕРЕСЧЁТ СИМВОЛОВ В СТРАНИЦЫ
+//  1 страница — лист A4 без полей (12pt), вмещает ~3500 символов.
+// ============================================================
+const CHARS_PER_PAGE = 3500;
 
+function charCountToPages(charCount) {
+  return Math.max(1, Math.ceil((charCount || 0) / CHARS_PER_PAGE));
+}
+
+function pluralPages(n) {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return 'страница';
+  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return 'страницы';
+  return 'страниц';
+}
 // ============================================================
 //  СЛОЖНОСТЬ ТЕМЫ ПО ОБЪЁМУ ФАЙЛА
 // ============================================================
 function getTopicDifficulty(charCount) {
-  if (charCount < 30000) {
+  const pages = charCountToPages(charCount);
+  if (pages < 9) {
     return {
       level: "easy",
       label: "Легко",
@@ -551,7 +567,7 @@ function getTopicDifficulty(charCount) {
       accentDark: "#a3e635"
     };
   }
-  if (charCount <= 50000) {
+  if (pages <= 14) {
     return {
       level: "medium",
       label: "Средне",
@@ -570,6 +586,90 @@ function getTopicDifficulty(charCount) {
     accentDark: "#f87171"
   };
 }
+
+
+// ============================================================
+//  КРУЖОК СЛОЖНОСТИ В ШАПКЕ ЧИТАЛКИ (вместо всплывающего окна)
+// ============================================================
+(function initDifficultyIcon() {
+  let icon = null;
+  let last = null;
+
+  function ensureIcon() {
+    if (icon && document.body.contains(icon)) return icon;
+    const topbar = document.querySelector('.reader__top');
+    if (!topbar) return null;
+    const iconBtns = topbar.querySelectorAll('.reader-icon-btn');
+    const menuBtn = topbar.querySelector('.reader-menu-btn') || topbar.querySelector('#readerMenuBtn');
+    icon = document.createElement('button');
+    icon.type = 'button';
+    icon.id = 'difficultyIcon';
+    icon.className = 'difficulty-chip';
+    icon.setAttribute('aria-label', 'Сложность темы');
+    icon.setAttribute('aria-expanded', 'false');
+    icon.innerHTML = `
+      <span class="difficulty-chip__stack" aria-hidden="true">
+        <span class="difficulty-chip__bar"></span>
+        <span class="difficulty-chip__bar"></span>
+        <span class="difficulty-chip__bar"></span>
+      </span>
+      <span class="difficulty-chip__tip" role="tooltip">
+        <span class="difficulty-chip__tip-title"></span>
+        <span class="difficulty-chip__tip-desc"></span>
+        <span class="difficulty-chip__tip-chars"></span>
+      </span>`;
+
+
+    if (iconBtns.length) {
+      iconBtns[iconBtns.length - 1].after(icon);   // рядом с настройками
+    } else if (menuBtn && menuBtn.parentNode) {
+      menuBtn.parentNode.insertBefore(icon, menuBtn);
+    } else {
+      topbar.appendChild(icon);
+    }
+    icon.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = icon.classList.toggle('is-open');
+      icon.setAttribute('aria-expanded', String(open));
+    });
+    return icon;
+  }
+
+  function paint() {
+    const el = ensureIcon();
+    if (!el || !last) return;
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    el.dataset.level = last.diff.level;
+    const title = el.querySelector('.difficulty-chip__tip-title');
+    const desc = el.querySelector('.difficulty-chip__tip-desc');
+    const chars = el.querySelector('.difficulty-chip__tip-chars');
+    if (title) title.textContent = last.diff.title;
+    if (desc) desc.textContent = last.diff.desc;
+    const pages = charCountToPages(last.chars);
+    if (chars) chars.textContent = '~' + pages + ' ' + pluralPages(pages);
+    el.setAttribute('aria-label', 'Сложность темы: ' + last.diff.title);
+  }
+
+  window.__updateDifficultyIcon = function (diff, charCount) {
+    last = diff ? { diff, chars: charCount } : null;
+    if (!last) return;
+    paint();
+  };
+
+  // при переключении светлой/тёмной темы — перекрашиваем иконку
+  new MutationObserver(paint).observe(document.documentElement, {
+    attributes: true, attributeFilter: ['data-theme']
+  });
+
+  // клик вне иконки — закрыть подсказку
+  document.addEventListener('click', (e) => {
+    if (icon && icon.classList.contains('is-open') && !icon.contains(e.target)) {
+      icon.classList.remove('is-open');
+      icon.setAttribute('aria-expanded', 'false');
+    }
+  });
+})();
+
 
 // ============================================================
 //  MARKDOWN-РЕНДЕР (без поисковых зависимостей)
@@ -3257,62 +3357,58 @@ async function syncProfileToCloud() {
       `;
       readerTabs = $('readerTabs');
 
-      // Кнопка «Скачать PDF» — только для Golden
+      // Блок «Скачать PDF» отдельной строкой ПОД окном читалки — только Golden
       if (window.doroPremium && window.doroPremium.isPremiumActive()) {
-        const dlBtn = document.createElement('button');
-        dlBtn.type = 'button';
-        dlBtn.className = 'reader-pdf-btn';
-        dlBtn.innerHTML = `
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-            <polyline points="14 2 14 8 20 8"></polyline>
-            <path d="M12 18v-6"></path>
-            <polyline points="9 15 12 18 15 15"></polyline>
-          </svg>
-          <span>Скачать PDF</span>
-        `;
-        dlBtn.addEventListener('click', () => downloadTopicAsPdf());
-        readerArticle.querySelector('.reader__num').appendChild(dlBtn);
+        document.querySelectorAll('.reader-download').forEach(el => el.remove());
+
+        const reader = $('reader');
+        if (reader && reader.parentNode) {
+          const dlWrap = document.createElement('div');
+          dlWrap.className = 'reader-download';
+          dlWrap.innerHTML = `
+            <button type="button" class="reader-download__btn">
+              <span class="reader-download__icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <path d="M12 18v-6"></path>
+                  <polyline points="9 15 12 18 15 15"></polyline>
+                </svg>
+              </span>
+              <span class="reader-download__body">
+                <span class="reader-download__title">Скачать тему в PDF</span>
+                <span class="reader-download__sub">Готовый PDF за секунду · с собой всегда</span>
+              </span>
+              <span class="reader-download__arrow" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+              </span>
+            </button>
+          `;
+          const btn = dlWrap.querySelector('.reader-download__btn');
+          btn.addEventListener('click', () => downloadTopicAsPdf());
+          reader.parentNode.insertBefore(dlWrap, reader.nextSibling);
+        }
       }
+
+
 
       // --- Сложность темы ---
       const raw = await loadTopicContent(t);
       TopicLoader.set(70);
+        const theoryLen = getTheoryCharCount(raw);
+        const diff = getTopicDifficulty(theoryLen);
+        if (typeof window.__updateDifficultyIcon === 'function') {
+          window.__updateDifficultyIcon(diff, theoryLen);
+        }
 
-        // --- Сложность темы (считаем только теорию, без блока «Тесты») ---
         const prepSlot = $('readerPrepSlot');
         if (prepSlot) {
-          const theoryLen = getTheoryCharCount(raw);
-          const diff = getTopicDifficulty(theoryLen);
-          const accent = document.documentElement.getAttribute('data-theme') === 'dark'
-            ? diff.accentDark : diff.accent;
-          prepSlot.innerHTML = `
-            <div class="reader-difficulty" data-level="${diff.level}" style="--diff-accent:${accent}">
-              <div class="reader-difficulty__top">
-                <span class="reader-difficulty__label">Сложность темы</span>
-                <span class="reader-difficulty__chars">${theoryLen.toLocaleString('ru-RU')} симв.</span>
-              </div>
-            <div class="reader-difficulty__scale">
-              <span class="reader-difficulty__seg"></span>
-              <span class="reader-difficulty__seg"></span>
-              <span class="reader-difficulty__seg"></span>
-            </div>
-            <h2 class="reader-difficulty__title">${diff.title}</h2>
-            <p class="reader-difficulty__desc">${diff.desc}</p>
-          </div>
-        `;
-        setTimeout(() => {
-          const diffEl = prepSlot.querySelector('.reader-difficulty');
-          if (!diffEl) return;
-          diffEl.classList.add('is-leaving');
-          setTimeout(() => {
-            prepSlot.innerHTML = t.steps && t.steps.length
-              ? `<div class="reader__prep reader__prep--enter"><span class="reader__prep-label">Для подготовки</span><ul>${t.steps.map(s => `<li>${s}</li>`).join('')}</ul></div>`
-              : '';
-          }, 400);
-        }, 5000);
-      }
-      // --- конец блока сложности ---
+          prepSlot.innerHTML = t.steps && t.steps.length
+            ? `<div class="reader__prep reader__prep--enter"><span class="reader__prep-label">Для подготовки</span><ul>${t.steps.map(s => `<li>${s}</li>`).join('')}</ul></div>`
+            : '';
+        }
+        // --- конец блока сложности ---
+
 
     let tabConfigForRender = Array.isArray(t.tabs) ? t.tabs : (Array.isArray(subject.tabs) ? subject.tabs : []);
 

@@ -6346,135 +6346,7 @@ body.island-search-open .island > .island-progress {
   transition: min-height 0.45s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* ---------- Окно сложности ---------- */
-.reader-difficulty {
-  --diff-accent: #16a34a;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 22px 24px 20px;
-  border-radius: 18px;
-  background:
-    linear-gradient(180deg,
-      rgba(255, 255, 255, 0.7) 0%,
-      rgba(255, 255, 255, 0.4) 100%),
-    color-mix(in srgb, var(--diff-accent) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--diff-accent) 22%, var(--island-border));
-  overflow: hidden;
-  backdrop-filter: blur(14px) saturate(160%);
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.85) inset,
-    0 10px 30px -20px color-mix(in srgb, var(--diff-accent) 50%, transparent);
-  animation: diffIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-@keyframes diffIn {
-  0%   { opacity: 0; transform: translateY(10px) scale(0.97); filter: blur(6px); }
-  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
-}
 
-/* мягкое свечение сверху */
-.reader-difficulty::before {
-  content: "";
-  position: absolute;
-  top: -50%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 130%;
-  height: 100%;
-  background: radial-gradient(ellipse at center,
-    color-mix(in srgb, var(--diff-accent) 18%, transparent) 0%,
-    transparent 65%);
-  opacity: 0.6;
-  pointer-events: none;
-  animation: diffGlow 2.5s ease-in-out infinite;
-}
-@keyframes diffGlow {
-  0%, 100% { opacity: 0.4; transform: translateX(-50%) scale(1); }
-  50%      { opacity: 0.8; transform: translateX(-50%) scale(1.08); }
-}
-
-.reader-difficulty__top {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.reader-difficulty__label {
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--diff-accent) 80%, var(--text-soft));
-}
-
-.reader-difficulty__chars {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--text-soft);
-  font-variant-numeric: tabular-nums;
-  background: rgba(255, 255, 255, 0.6);
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--diff-accent) 20%, transparent);
-}
-
-/* Индикатор-шкала */
-.reader-difficulty__scale {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  height: 8px;
-}
-.reader-difficulty__seg {
-  border-radius: 999px;
-  background: rgba(20, 40, 80, 0.08);
-  overflow: hidden;
-}
-.reader-difficulty__seg::after {
-  content: "";
-  display: block;
-  height: 100%;
-  width: 0;
-  border-radius: inherit;
-  background: var(--diff-accent);
-  transition: width 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.reader-difficulty[data-level="easy"]  .reader-difficulty__seg:nth-child(1)::after { width: 100%; }
-.reader-difficulty[data-level="medium"] .reader-difficulty__seg:nth-child(-n+2)::after { width: 100%; }
-.reader-difficulty[data-level="hard"]  .reader-difficulty__seg::after { width: 100%; }
-
-/* Название уровня */
-.reader-difficulty__title {
-  position: relative;
-  z-index: 1;
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: -0.4px;
-  color: color-mix(in srgb, var(--diff-accent) 70%, var(--text));
-  line-height: 1.15;
-  margin: 2px 0 0;
-}
-.reader-difficulty__desc {
-  position: relative;
-  z-index: 1;
-  font-size: 13.5px;
-  color: var(--text-soft);
-  line-height: 1.5;
-  margin: 0;
-}
-
-/* Плавный уход сложности */
-.reader-difficulty.is-leaving {
-  animation: diffOut 0.4s cubic-bezier(0.4, 0, 1, 1) forwards;
-  pointer-events: none;
-}
 @keyframes diffOut {
   0%   { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); max-height: 300px; }
   100% { opacity: 0; transform: translateY(-12px) scale(0.96); filter: blur(6px); max-height: 0; margin: 0; padding-top: 0; padding-bottom: 0; border-width: 0; }
@@ -6489,43 +6361,225 @@ body.island-search-open .island > .island-progress {
   100% { opacity: 1; transform: translateY(0); filter: blur(0); }
 }
 
+/* ---------- Кружок сложности в шапке читалки ---------- */
+.difficulty-chip {
+  --diff-accent: var(--accent);
+  position: relative;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: grid;
+  place-content: center;
+  gap: 3px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 10%, #fff);
+  cursor: pointer;
+  transition: background .15s, transform .15s, box-shadow .15s;
+}
+.difficulty-chip:hover {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 18%, #fff);
+  transform: scale(1.05);
+}
+.difficulty-chip:active { transform: scale(0.94); }
+
+
+
+/* Подсказка при клике */
+.difficulty-chip__tip {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: max-content;
+  max-width: 260px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid color-mix(in srgb, var(--diff-accent) 25%, var(--island-border));
+  box-shadow: 0 16px 40px rgba(20, 40, 80, 0.18);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top right;
+  pointer-events: none;
+  text-align: left;
+  transition: opacity .25s ease, transform .3s cubic-bezier(0.34, 1.4, 0.64, 1), visibility 0s linear .25s;
+}
+.difficulty-chip.is-open .difficulty-chip__tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+.difficulty-chip__tip-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: color-mix(in srgb, var(--diff-accent) 75%, var(--text));
+}
+.difficulty-chip__tip-desc {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+.difficulty-chip__tip-chars {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+  opacity: .8;
+}
+
 /* Тёмная тема */
-[data-theme="dark"] .reader-difficulty {
-  background:
-    linear-gradient(180deg,
-      rgba(20, 23, 15, 0.85) 0%,
-      rgba(20, 23, 15, 0.65) 100%),
-    color-mix(in srgb, var(--diff-accent) 10%, transparent);
-  border-color: color-mix(in srgb, var(--diff-accent) 35%, rgba(163, 230, 53, 0.14));
-  box-shadow:
-    0 1px 0 rgba(163, 230, 53, 0.08) inset,
-    0 10px 30px -20px rgba(0, 0, 0, 0.6),
-    0 0 40px -20px color-mix(in srgb, var(--diff-accent) 50%, transparent);
+[data-theme="dark"] .difficulty-chip {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 14%, #1a1e14);
 }
-[data-theme="dark"] .reader-difficulty__chars {
-  background: rgba(20, 23, 15, 0.6);
-  border-color: color-mix(in srgb, var(--diff-accent) 30%, transparent);
+[data-theme="dark"] .difficulty-chip:hover {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 22%, #1a1e14);
 }
-[data-theme="dark"] .reader-difficulty__seg {
-  background: rgba(163, 230, 53, 0.12);
+/* ---------- Кружок сложности в шапке читалки ---------- */
+.difficulty-chip {
+  position: relative;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: grid;
+  place-content: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 10%, #fff);
+  cursor: pointer;
+  transition: background .15s, transform .15s, box-shadow .15s;
+}
+.difficulty-chip:hover {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 18%, #fff);
+  transform: scale(1.05);
+}
+.difficulty-chip:active { transform: scale(0.94); }
+
+.difficulty-chip__stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.difficulty-chip__bar {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 20%, rgba(20, 40, 80, 0.14));
+  transition: background .3s ease, width .3s ease;
+}
+/* ширины подобраны так, чтобы стопка читалась как круг */
+.difficulty-chip__bar:nth-child(1) { width: 10px; }
+.difficulty-chip__bar:nth-child(2) { width: 16px; }
+.difficulty-chip__bar:nth-child(3) { width: 10px; }
+
+/* заполнение снизу вверх: лёгкая — нижняя, средняя — нижние две, сложная — все */
+.difficulty-chip[data-level="easy"]   .difficulty-chip__bar:nth-child(3),
+.difficulty-chip[data-level="medium"] .difficulty-chip__bar:nth-child(n+2),
+.difficulty-chip[data-level="hard"]   .difficulty-chip__bar {
+  background: var(--subject-accent, var(--accent));
 }
 
+/* Подсказка при клике */
+.difficulty-chip__tip {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: max-content;
+  max-width: 260px;
+  padding: 12px 16px;
+  border-radius: 14px;
+    background: rgba(255, 255, 255, 0.99);
+  border: 1px solid color-mix(in srgb, var(--subject-accent, var(--accent)) 25%, var(--island-border));
+  box-shadow: 0 16px 40px rgba(20, 40, 80, 0.18);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top right;
+  pointer-events: none;
+  text-align: left;
+  transition: opacity .25s ease, transform .3s cubic-bezier(0.34, 1.4, 0.64, 1), visibility 0s linear .25s;
+}
+.difficulty-chip.is-open .difficulty-chip__tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+.difficulty-chip__tip-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: color-mix(in srgb, var(--subject-accent, var(--accent)) 75%, var(--text));
+}
+.difficulty-chip__tip-desc {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+.difficulty-chip__tip-chars {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+  opacity: .8;
+}
+
+/* Тёмная тема */
+[data-theme="dark"] .difficulty-chip {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 14%, #1a1e14);
+}
+[data-theme="dark"] .difficulty-chip:hover {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 22%, #1a1e14);
+}
+[data-theme="dark"] .difficulty-chip__bar {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 22%, rgba(255, 255, 255, 0.10));
+}
+[data-theme="dark"] .difficulty-chip__tip {
+  background: rgba(20, 23, 15, 0.99);
+  border-color: color-mix(in srgb, var(--subject-accent, var(--accent)) 35%, #2c3220);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+}
+
+/* Мобилка — как остальные кнопки в шапке */
 @media (max-width: 640px) {
-  .reader-difficulty { padding: 16px 18px; border-radius: 16px; gap: 10px; }
-  .reader-difficulty__title { font-size: 19px; }
-  .reader-difficulty__desc { font-size: 12.5px; }
+  #view-files.reader-open .difficulty-chip { width: 32px; height: 32px; }
+  #view-files.reader-open .difficulty-chip__bar { height: 3.5px; }
+  #view-files.reader-open .difficulty-chip__bar:nth-child(1),
+  #view-files.reader-open .difficulty-chip__bar:nth-child(3) { width: 9px; }
+  #view-files.reader-open .difficulty-chip__bar:nth-child(2) { width: 14px; }
+  .difficulty-chip__tip { right: -8px; max-width: 220px; }
 }
 
-/* Reduced motion */
-@media (prefers-reduced-motion: reduce) {
-  .reader-difficulty,
-  .reader-difficulty::before,
-  .reader-difficulty.is-leaving,
-  .reader__prep--enter {
-    animation: none !important;
-    transition: none !important;
-  }
+[data-theme="dark"] .difficulty-chip__tip {
+  background: rgba(20, 23, 15, 0.95);
+  border-color: color-mix(in srgb, var(--diff-accent) 35%, #2c3220);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
 }
+
+/* Мобилка — как остальные кнопки в шапке */
+@media (max-width: 640px) {
+  #view-files.reader-open .difficulty-chip { width: 32px; height: 32px; }
+  #view-files.reader-open .difficulty-chip__seg { width: 12px; height: 3px; }
+  .difficulty-chip__tip { right: -8px; max-width: 220px; }
+}
+
 /* ============================================================
    ГИСТОЛОГИЯ: акцентные заголовки в светлой теме (потемнее)
    ============================================================ */
@@ -9318,54 +9372,125 @@ html:not([data-theme="dark"]) .reader__panel[data-accent="histology"] .reader__c
   color: #fde68a;
 }
 /* ============================================================
-   Кнопка «Скачать PDF» в читалке (только Golden)
+   Блок «Скачать PDF» под окном читалки (только Golden)
+   Стиль — как у самого окна читалки: плоская белая карточка
+   с лёгким акцентным оттенком
    ============================================================ */
-.reader-pdf-btn {
-  display: inline-flex;
+.reader-download {
+  width: 100%;
+  margin-top: 14px;
+  animation: readerDlIn .35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes readerDlIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.reader-download__btn {
+  width: 100%;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  margin-left: 12px;
-  padding: 6px 14px 6px 12px;
-  border: 1px solid color-mix(in srgb, #b45309 30%, transparent);
-  background: color-mix(in srgb, #b45309 8%, #fff);
-  color: #b45309;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--subject-accent, var(--accent)) 14%, var(--island-border));
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 5%, #fff);
+  color: var(--text);
   font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  border-radius: 999px;
+  text-align: left;
   cursor: pointer;
-  vertical-align: middle;
-  transition: background 0.15s, color 0.15s, border-color 0.15s, transform 0.1s;
+  touch-action: manipulation;
+  transition: background .2s, border-color .2s, box-shadow .25s, transform .15s;
 }
-.reader-pdf-btn:hover {
-  background: #b45309;
-  color: #fff;
-  border-color: #b45309;
-}
-.reader-pdf-btn:active { transform: scale(0.96); }
-.reader-pdf-btn svg { flex-shrink: 0; }
-
-[data-theme="dark"] .reader-pdf-btn {
-  background: rgba(251, 191, 36, 0.10);
-  border-color: rgba(251, 191, 36, 0.35);
-  color: #fbbf24;
-}
-[data-theme="dark"] .reader-pdf-btn:hover {
-  background: #fbbf24;
-  color: #451a03;
-  border-color: #fbbf24;
-}
-
-@media (max-width: 640px) {
-  .reader-pdf-btn {
-    padding: 5px 10px 5px 9px;
-    font-size: 10.5px;
-    margin-left: 8px;
+.reader-download__btn:active { transform: scale(0.995); }
+@media (hover: hover) {
+  .reader-download__btn:hover {
+    background: color-mix(in srgb, var(--subject-accent, var(--accent)) 9%, #fff);
+    border-color: color-mix(in srgb, var(--subject-accent, var(--accent)) 28%, var(--island-border));
+    box-shadow: 0 0 26px -14px var(--subject-accent, var(--accent));
   }
-  .reader-pdf-btn span { display: none; }
-  .reader-pdf-btn { padding: 6px 8px; }
+  .reader-download__btn:hover .reader-download__icon {
+    background: color-mix(in srgb, var(--subject-accent, var(--accent)) 18%, #fff);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--subject-accent, var(--accent)) 30%, transparent);
+  }
+  .reader-download__btn:hover .reader-download__arrow {
+    transform: translateX(3px);
+    color: var(--subject-accent, var(--accent));
+  }
+  [data-theme="dark"] .reader-download__btn:hover {
+    background: color-mix(in srgb, var(--subject-accent, var(--accent)) 11%, #1a1d20);
+    border-color: color-mix(in srgb, var(--subject-accent, var(--accent)) 26%, #2a2e31);
+    box-shadow: 0 0 34px -18px var(--subject-accent, var(--accent));
+  }
+  [data-theme="dark"] .reader-download__btn:hover .reader-download__icon {
+    background: color-mix(in srgb, var(--subject-accent, var(--accent)) 22%, #1a1e14);
+  }
 }
+
+.reader-download__icon {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 10%, #fff);
+  color: var(--subject-accent, var(--accent));
+  transition: background .15s, box-shadow .15s;
+}
+
+.reader-download__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.reader-download__title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.reader-download__sub {
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.reader-download__arrow {
+  flex-shrink: 0;
+  color: var(--text-soft);
+  transition: transform .2s, color .2s;
+}
+
+/* Тёмная тема — те же цвета, что у окна читалки в dark */
+[data-theme="dark"] .reader-download__btn {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 6%, #1a1d20);
+  border-color: color-mix(in srgb, var(--subject-accent, var(--accent)) 16%, #2a2e31);
+}
+[data-theme="dark"] .reader-download__icon {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 14%, #1a1e14);
+  color: var(--subject-accent, var(--accent));
+}
+[data-theme="dark"] .reader-download__title { color: var(--text); }
+
+/* Мобилка — на всю ширину, как окно читалки */
+@media (max-width: 640px) {
+  #view-files.reader-open .reader-download {
+    margin-left: calc(50% - 50vw);
+    margin-right: calc(50% - 50vw);
+  }
+  .reader-download__btn {
+    padding: 12px 16px;
+    gap: 12px;
+    border-radius: 16px;
+  }
+  .reader-download__icon { width: 34px; height: 34px; }
+  .reader-download__title { font-size: 13.5px; }
+  .reader-download__sub { font-size: 11px; }
+}
+
+
+
 /* ============================================================
    GOLDEN: оформление профиля
    ============================================================ */
