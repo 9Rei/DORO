@@ -182,6 +182,7 @@ window.subjects = {
     ]
   }
 };
+
 // ============================================================
 // ГЛОБАЛЬНАЯ СТАТИСТИКА ДЛЯ ШАПКИ
 // ============================================================
@@ -458,9 +459,9 @@ var LECTURE_YEAR = 2026;
 function getLecturesForGroup(group) {
   const cfg = window.SCHEDULE_CONFIG || {};
   const all = window.LECTURES || {};
-  const key = (group || "").trim().toUpperCase();
+  const key = (group || "").replace(/\s+/g, "").toUpperCase();
   if (key && all[key]) return all[key];
-  if (cfg.fallbackGroup && all[cfg.fallbackGroup]) return all[cfg.fallbackGroup];
+  // если у группы реально нет лекций — показываем пустоту, а не подсовываем чужие
   return {};
 }
 
@@ -2363,11 +2364,12 @@ async function syncProfileToCloud() {
 
     function paintPreview() {
       if (!prevCard) return;
-      const name = (user?.name || '').trim() || 'Твоё имя';
-      const c = user?.color || '#3b82f6';
-      const emoji = user?.avatarEmoji || '';
-      const frame = user?.avatarFrame || 'none';
-      const bg = user?.profileBg || 'default';
+      const src = window.__peDraft || user || {};
+      const name = (src.name || '').trim() || 'Твоё имя';
+      const c = src.color || '#3b82f6';
+      const emoji = src.avatarEmoji || '';
+      const frame = src.avatarFrame || 'none';
+      const bg = src.profileBg || 'default';
       const fx = user?.profileEffect || 'default';
       const badge = user?.profileBadge || 'none';
 
@@ -2399,8 +2401,8 @@ async function syncProfileToCloud() {
           prevName.textContent = name;
         }
       }
-      if (prevStatus) prevStatus.textContent = user?.status || 'Статус';
-      if (prevGroup) prevGroup.textContent = user?.group ? 'Группа ' + user.group : 'Группа';
+      if (prevStatus) prevStatus.textContent = src.status || 'Статус';
+      if (prevGroup) prevGroup.textContent = src.group ? 'Группа ' + src.group : 'Группа';
     }
 
     function paintGoldenAccess() {
@@ -2855,6 +2857,117 @@ async function syncProfileToCloud() {
       setActivePanel(activePanel === 'lectures' ? null : 'lectures');
     });
   }
+  // ---------- МОЯ ГРУППА ----------
+  (function initMyGroupPanel() {
+    let tileGroup = $('tileGroup');
+    if (!tileGroup) {
+      // плитка может быть без id — ищем по тексту
+      tileGroup = Array.from(document.querySelectorAll('.profile-tile, button, a'))
+        .find(el => /^Моя группа/.test((el.textContent || '').trim().replace(/\s+/g, ' ')));
+    }
+    if (!tileGroup) return;
+
+    // убрать бейдж «Скоро» с плитки
+    tileGroup.querySelectorAll('.profile-tile__badge, .profile-tile__soon, [data-soon]').forEach(el => el.remove());
+        // серая подпись под названием — как у остальных плиток
+    if (!tileGroup.querySelector('[data-grp-sub]')) {
+      const sub = document.createElement('span');
+      sub.className = 'grp-tile__sub';
+      sub.setAttribute('data-grp-sub', '');
+      sub.textContent = 'Одногруппники';
+      const title = tileGroup.querySelector('.profile-tile__title') || tileGroup.querySelector('.profile-tile__name');
+      if (title) title.insertAdjacentElement('afterend', sub);
+      else tileGroup.appendChild(sub);
+    }
+
+
+    Array.from(tileGroup.querySelectorAll('*')).concat([tileGroup]).forEach(el => {
+      if (el.childNodes.length && (el.textContent || '').trim() === 'Скоро') el.remove();
+    });
+    // снести панели от дублирующихся запусков блока
+    document.querySelectorAll('.grp-panel:not(#panelGroup)').forEach(el => el.remove());
+
+    if (!document.getElementById('panelGroup')) {
+      const panel = document.createElement('div');
+      panel.id = 'panelGroup';
+      panel.className = 'grp-panel';
+      panel.setAttribute('aria-hidden', 'true');
+      panel.innerHTML = `
+        <div class="grp-panel__backdrop"></div>
+        <div class="grp-panel__box">
+          <header class="grp-panel__head">
+            <div>
+              <span class="grp-panel__eyebrow">Группа</span>
+              <b class="grp-panel__title" id="grpTitle">Моя группа</b>
+            </div>
+            <button type="button" class="grp-panel__close" data-grp-close>×</button>
+          </header>
+          <div class="grp-panel__body" id="grpBody"></div>
+        </div>`;
+      document.body.appendChild(panel);
+    }
+    const panel = document.getElementById('panelGroup');
+
+    function closeGrp() {
+      panel.classList.remove('is-open');
+      panel.setAttribute('aria-hidden', 'true');
+      document.body.classList.remove('pe-modal-open');
+    }
+    async function loadGrp() {
+      const body = document.getElementById('grpBody');
+      const title = document.getElementById('grpTitle');
+      if (!body) return;
+      const g = (getEffectiveGroup() || '').trim().toUpperCase();
+      if (title) title.textContent = g ? 'Моя группа · ' + g : 'Моя группа';
+      if (!g) { body.innerHTML = '<div class="grp-empty">Сначала укажи группу в профиле.</div>'; return; }
+      body.innerHTML = '<div class="grp-empty">Загружаю одногруппников…</div>';
+      try {
+        const cloud = window.doroCloudReady ? await window.doroCloudReady : null;
+        if (!cloud || typeof cloud.getUsersByGroup !== 'function') {
+          body.innerHTML = '<div class="grp-empty">В firebase.js нет метода getUsersByGroup — добавь его, и список появится.</div>';
+          return;
+        }
+        const list = await cloud.getUsersByGroup(g);
+        if (!list.length) {
+          body.innerHTML = '<div class="grp-empty">В группе ' + escapeHtml(g) + ' пока никого. Как только одногруппники заполнят профиль — появятся здесь.</div>';
+          return;
+        }
+        const myName = (typeof user === 'object' && user && user.name || '').trim().toLowerCase();
+        body.innerHTML = '<div class="grp-scatter">' + list.map(u => {
+          const isYou = myName && (u.name || '').trim().toLowerCase() === myName;
+          return `
+          <div class="grp-mate${isYou ? ' is-you' : ''}" style="--c: ${escapeHtml(u.color || '#3b82f6')}">
+            ${isYou ? '<span class="grp-mate__you">это ты</span>' : ''}
+            <span class="grp-mate__avatar" style="background: ${escapeHtml(u.color || '#3b82f6')}">${u.avatarEmoji ? escapeHtml(u.avatarEmoji) : escapeHtml((u.name || '?')[0].toUpperCase())}</span>
+            <b class="grp-mate__name">${escapeHtml(u.name)}</b>
+            ${u.status ? `<span class="grp-mate__status">${escapeHtml(u.status)}</span>` : ''}
+          </div>`;
+        }).join('') + '</div>';
+
+      } catch (e) {
+        body.innerHTML = '<div class="grp-empty">Не удалось загрузить список: ' + escapeHtml((e && e.message) || 'ошибка сети') + '</div>';
+      }
+    }
+
+    if (!tileGroup.dataset.grpBound) {
+      tileGroup.dataset.grpBound = '1';
+      tileGroup.addEventListener('click', () => {
+        if (panel.classList.contains('is-open')) { closeGrp(); return; }
+        panel.classList.add('is-open');
+        panel.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('pe-modal-open');
+        loadGrp();
+      });
+    }
+
+    panel.addEventListener('click', (e) => {
+      if (e.target.closest('[data-grp-close]') || e.target.classList.contains('grp-panel__backdrop')) closeGrp();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && panel.classList.contains('is-open')) closeGrp();
+    });
+  })();
+
 
   // Обработчик плитки «Редактор» — открывает модалку
   if (tileEditProfile) {
@@ -3360,39 +3473,32 @@ async function syncProfileToCloud() {
 
       // Блок «Скачать PDF» отдельной строкой ПОД окном читалки — только Golden
       if (window.doroPremium && window.doroPremium.isPremiumActive()) {
-        document.querySelectorAll('.reader-download').forEach(el => el.remove());
+        document.querySelectorAll('.reader-download, .reader-pdf').forEach(el => el.remove());
+
 
         const reader = $('reader');
         if (reader && reader.parentNode) {
           const dlWrap = document.createElement('div');
-          dlWrap.className = 'reader-download';
+          dlWrap.className = 'reader-pdf';
           dlWrap.innerHTML = `
-            <button type="button" class="reader-download__btn">
-              <span class="reader-download__icon" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                  <polyline points="14 2 14 8 20 8"></polyline>
-                  <path d="M12 18v-6"></path>
-                  <polyline points="9 15 12 18 15 15"></polyline>
+            <button type="button" class="reader-pdf__pill">
+              <span class="reader-pdf__icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
                 </svg>
               </span>
-              <span class="reader-download__body">
-                <span class="reader-download__title">Скачать тему в PDF</span>
-                <span class="reader-download__sub">Готовый PDF за секунду · с собой всегда</span>
-              </span>
-              <span class="reader-download__arrow" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-              </span>
+              <span>Скачать тему в PDF</span>
             </button>
+            <span class="reader-pdf__hint">На Айфон: нажмите 2 раза</span>
           `;
-          const btn = dlWrap.querySelector('.reader-download__btn');
+          const btn = dlWrap.querySelector('.reader-pdf__pill');
           btn.addEventListener('click', () => downloadTopicAsPdf());
           reader.parentNode.insertBefore(dlWrap, reader.nextSibling);
         }
+
       }
-
-
-
       // --- Сложность темы ---
       const raw = await loadTopicContent(t);
       TopicLoader.set(70);
@@ -3819,323 +3925,223 @@ function getGoldenSubtitle(name, days) {
   if (days <= 14) return 'Половина пути. Всё под контролем.';
   return 'Всё под контролем. Продолжаем в том же духе.';
 }
-  function renderPremiumPage() {
-    const view = document.getElementById('view-premium');
-    if (!view || !window.doroPremium) return;
+function renderPremiumPage() {
+  const view = document.getElementById('view-premium');
+  if (!view || !window.doroPremium) return;
 
-    const active = window.doroPremium.isPremiumActive();
-    const days = window.doroPremium.daysLeft();
-    const price = window.doroPremium.PRICE_RUB;
-    const name = (user && user.name) || 'друг';
+  const active = window.doroPremium.isPremiumActive();
+  const days = window.doroPremium.daysLeft();
+  const price = window.doroPremium.PRICE_RUB;
+  const name = (user && user.name) || 'друг';
+  const daysPct = Math.max(0, Math.min(100, Math.round((days / 30) * 100)));
 
-    if (active) {
-      // ---------- АКТИВНЫЙ GOLDEN ----------
-      view.innerHTML = `
-        <div class="golden-page golden-page--active">
-          <div class="golden-active-hero">
-            <div class="golden-active-hero__top">
-              <span class="golden-wordmark golden-wordmark--sm" aria-hidden="true">Golden</span>
-              <span class="golden-active-hero__badge">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M12 2l2.9 6.9L22 9.3l-5.5 4.8L18.2 22 12 18.3 5.8 22l1.7-7.9L2 9.3l7.1-.4L12 2z"/>
-                </svg>
-                активен
-              </span>
-            </div>
+  const arrowSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
+  const checkSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+  const starSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.9 6.9L22 9.3l-5.5 4.8L18.2 22 12 18.3 5.8 22l1.7-7.9L2 9.3l7.1-.4L12 2z"/></svg>`;
 
-            <h1 class="golden-active-hero__title">
-              ${getGoldenGreeting(name)}
-            </h1>
-            <p class="golden-active-hero__sub">
-              ${getGoldenSubtitle(name, days)}
-            </p>
-
-            <div class="golden-active-days">
-              <span class="golden-active-days__label">Осталось</span>
-              <div class="golden-active-days__num-block">
-                <span class="golden-active-days__num" id="goldenDaysNum">${days}</span>
-                <span class="golden-active-days__word" id="goldenDaysWord">${pluralDays(days, 'день', 'дня', 'дней')}</span>
-              </div>
-              <div class="golden-active-days__bar">
-                <span class="golden-active-days__fill" style="width:${Math.max(0, Math.min(100, Math.round((days / 30) * 100)))}%"></span>
-              </div>
-            </div>
-          </div>
-
-          <div class="golden-active-body">
-            <div class="golden-tabs" role="tablist">
-              <button type="button" class="golden-tabs__btn is-active" data-golden-tab="quizzes" role="tab" aria-selected="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                <span>Ошибки</span>
-              </button>
-              <button type="button" class="golden-tabs__btn" data-golden-tab="cards" role="tab" aria-selected="false">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="16" height="12" rx="2"></rect><path d="M22 8v8"></path><line x1="6" y1="12" x2="14" y2="12"></line></svg>
-                <span>Карточки</span>
-              </button>
-            </div>
-
-            <div class="golden-panel" id="premiumPanel"></div>
-
-            <div class="golden-perks">
-              <div class="golden-perks__head">
-                <span class="golden-perks__title">Что у тебя есть</span>
-                <span class="golden-perks__hint">нажми, чтобы перейти</span>
-              </div>
-
-              <div class="golden-perks__grid">
-                <button type="button" class="golden-perk" data-perk-go="quizzes">
-                  <span class="golden-perk__icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                  </span>
-                  <span class="golden-perk__body">
-                    <b>Ошибки в тестах</b>
-                    <span>Всё, где споткнулся — в одном месте</span>
-                  </span>
-                  <span class="golden-perk__arrow" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-                  </span>
-                </button>
-
-                <button type="button" class="golden-perk" data-perk-go="cards">
-                  <span class="golden-perk__icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="16" height="12" rx="2"></rect><path d="M22 8v8"></path><line x1="6" y1="12" x2="14" y2="12"></line></svg>
-                  </span>
-                  <span class="golden-perk__body">
-                    <b>Карточки к коллоквиуму</b>
-                    <span>Вопрос → ответ, листаешь в маршрутке</span>
-                  </span>
-                  <span class="golden-perk__arrow" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-                  </span>
-                </button>
-
-                <button type="button" class="golden-perk" data-perk-go="pdf">
-                  <span class="golden-perk__icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><path d="M12 18v-6"></path><polyline points="9 15 12 18 15 15"></polyline></svg>
-                  </span>
-                  <span class="golden-perk__body">
-                    <b>Скачать тему в PDF</b>
-                    <span>Кнопка в шапке любой темы</span>
-                  </span>
-                  <span class="golden-perk__arrow" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-                  </span>
-                </button>
-
-                <button type="button" class="golden-perk" data-perk-go="profile">
-                  <span class="golden-perk__icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"></path><path d="M16.5 8.5l1.5-1.5"></path></svg>
-                  </span>
-                  <span class="golden-perk__body">
-                    <b>Оформление профиля</b>
-                    <span>Смайлик, рамки, фоны, бейдж</span>
-                  </span>
-                  <span class="golden-perk__arrow" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-                  </span>
-                </button>
-
-                <button type="button" class="golden-perk" data-perk-go="tests">
-                  <span class="golden-perk__icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
-                  </span>
-                  <span class="golden-perk__body">
-                    <b>Тесты без лимита</b>
-                    <span>Сколько нужно — столько и решай</span>
-                  </span>
-                  <span class="golden-perk__arrow" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            <button type="button" class="golden-manage" id="premiumManageBtn">Управление подпиской</button>
-          </div>
-        </div>
-      `;
-
-      const tabs = view.querySelectorAll('[data-golden-tab]');
-      function activateTab(tab) {
-        tabs.forEach(b => {
-          const on = b.dataset.goldenTab === tab;
-          b.classList.toggle('is-active', on);
-          b.setAttribute('aria-selected', on ? 'true' : 'false');
-        });
-        renderGoldenTabContent(tab);
-      }
-      tabs.forEach(b => b.addEventListener('click', () => activateTab(b.dataset.goldenTab)));
-
-      view.querySelectorAll('[data-perk-go]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const go = btn.dataset.perkGo;
-          if (go === 'quizzes' || go === 'cards') {
-            activateTab(go);
-            const panel = view.querySelector('#premiumPanel');
-            if (panel) {
-              panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              panel.classList.add('is-pulsed');
-              setTimeout(() => panel.classList.remove('is-pulsed'), 800);
-            }
-            return;
-          }
-          if (go === 'profile') {
-            const tile = document.getElementById('tileEditProfile');
-            if (tile) tile.click();
-            else if (typeof window.__openProfileSheet === 'function') window.__openProfileSheet();
-            return;
-          }
-          if (go === 'pdf' || go === 'tests') {
-            const navLink = document.querySelector('.nav a[data-view="files"]');
-            if (navLink) navLink.click();
-            return;
-          }
-        });
-      });
-
-      const manage = view.querySelector('#premiumManageBtn');
-      if (manage) manage.addEventListener('click', () => {
-        const ok = confirm('Отключить Golden? Все функции станут недоступны.');
-        if (ok) { window.doroPremium.deactivatePremium(); renderPremiumPage(); }
-      });
-
-      // Первый таб — Ошибки
-      renderGoldenTabContent('quizzes');
-      return;
-    }
-
-    // ---------- ВИТРИНА ДЛЯ БЕСПЛАТНЫХ ----------
+  if (active) {
+    // ---------- АКТИВНЫЙ GOLDEN ----------
     view.innerHTML = `
-      <div class="golden-page golden-page--showcase">
-        <div class="golden-hero">
-          <span class="golden-wordmark golden-wordmark--big" aria-hidden="true">Golden</span>
-          <h1 class="golden-title">Учись как в последний раз.<br>Отдыхай как в первый.</h1>
-          <p class="golden-sub">doro держит ритм, пока ты держишь голову. Всё, что нужно для пар — в одном месте, без суеты и лишних вкладок.</p>
-          <button type="button" class="golden-price" id="goldenPriceBtn" aria-label="Перейти к оформлению Golden">
-            <span class="golden-price__num">${price}</span>
-            <span class="golden-price__cur">₽ / месяц</span>
-            <span class="golden-price__tag">дешевле кофе</span>
-          </button>
-        </div>
+      <div class="gpx gpx--active">
 
-        <!-- ГЛАВНОЕ: PDF + ОФЛАЙН -->
-        <div class="golden-main-benefit">
-          <div class="golden-main-benefit__badge">Главное</div>
-          <div class="golden-main-benefit__icon" aria-hidden="true">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <polyline points="14 2 14 8 20 8"></polyline>
-              <path d="M12 18v-6"></path>
-              <polyline points="9 15 12 18 15 15"></polyline>
-            </svg>
+        <section class="gpx-hero">
+          <div class="gpx-hero__row">
+            <span class="gpx-hero__brand">Golden</span>
+            <span class="gpx-hero__badge">${starSvg} активен</span>
           </div>
-          <div class="golden-main-benefit__body">
-            <h3 class="golden-main-benefit__title">Скачай тему — и читай без интернета</h3>
-            <p class="golden-main-benefit__text">
-              Одна кнопка — и тема превращается в аккуратный PDF. В метро,
-              в поезде, в очереди — читаешь с телефона, ничего не грузится.
-            </p>
-            <div class="golden-main-benefit__points">
-              <span class="golden-main-benefit__point">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                Тема целиком — с таблицами и подсветкой
-              </span>
-              <span class="golden-main-benefit__point">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                Файл остаётся навсегда
-              </span>
-              <span class="golden-main-benefit__point">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                Отправь другу в мессенджер
-              </span>
+          <h1 class="gpx-hero__title">${getGoldenGreeting(name)}</h1>
+          <p class="gpx-hero__sub">${getGoldenSubtitle(name, days)}</p>
+
+          <div class="gpx-days">
+            <div class="gpx-days__top">
+              <span class="gpx-days__label">Подписка закончится через</span>
+              <span class="gpx-days__value"><b id="goldenDaysNum">${days}</b>&nbsp;${pluralDays(days, 'день', 'дня', 'дней')}</span>
+            </div>
+            <div class="gpx-days__bar">
+              <span class="gpx-days__fill" style="width:${daysPct}%"></span>
             </div>
           </div>
-        </div>
+        </section>
 
-        <!-- Остальные функции -->
-        <ul class="golden-other-benefits">
-          <li class="golden-other-benefit">
-            <span class="golden-other-benefit__icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="8" r="4"></circle>
-                <path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"></path>
-                <path d="M16.5 8.5l1.5-1.5"></path>
-              </svg>
-            </span>
-            <span class="golden-other-benefit__body">
-              <b>Сделай профиль своим</b>
-              <span>Смайлик-аватарка, рамки, фоны, бейдж рядом с именем — и тебя запоминают.</span>
-            </span>
-          </li>
-          <li class="golden-other-benefit">
-            <span class="golden-other-benefit__icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
-                <line x1="12" y1="2" x2="12" y2="12"></line>
-              </svg>
-            </span>
-            <span class="golden-other-benefit__body">
-              <b>Тесты без лимита</b>
-              <span>На бесплатном — ${window.doroPremium.QUIZ_LIMIT_FREE} попыток. С Golden — сколько нужно.</span>
-            </span>
-          </li>
-          <li class="golden-other-benefit">
-            <span class="golden-other-benefit__icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="12" y1="8" x2="12" y2="12"></line>
-                <line x1="12" y1="16" x2="12.01" y2="16"></line>
-              </svg>
-            </span>
-            <span class="golden-other-benefit__body">
-              <b>Список ошибок</b>
-              <span>Всё, где споткнулся — в одном месте, перед коллоквиумом.</span>
-            </span>
-          </li>
-          <li class="golden-other-benefit">
-            <span class="golden-other-benefit__icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="6" width="16" height="12" rx="2"></rect>
-                <path d="M22 8v8"></path>
-                <line x1="6" y1="12" x2="14" y2="12"></line>
-              </svg>
-            </span>
-            <span class="golden-other-benefit__body">
-              <b>Карточки к коллоквиуму</b>
-              <span>Вопрос → ответ. Листаешь в маршрутке — к паре помнишь.</span>
-            </span>
-          </li>
-        </ul>
+        <div class="gpx-panel" id="premiumPanel"></div>
 
-        <button type="button" class="golden-activate" id="premiumActivateBtn">
-          Забрать Golden · ${price} ₽/мес
-        </button>
-        <p class="golden-fine">Отмена в один клик. Без автосписаний без предупреждения.</p>
+        <section class="gpx-perks">
+          <div class="gpx-perks__head">
+            <span class="gpx-perks__title">Что у тебя есть</span>
+            <span class="gpx-perks__hint">нажми, чтобы перейти</span>
+          </div>
+
+          <div class="gpx-perks__grid">
+            <button type="button" class="gpx-perk" data-perk-go="quizzes">
+              <span class="gpx-perk__icon" aria-hidden="true">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+              </span>
+              <span class="gpx-perk__body">
+                <b>Ошибки в тестах</b>
+                <span>Всё, где споткнулся — в одном месте</span>
+              </span>
+              <span class="gpx-perk__arrow" aria-hidden="true">${arrowSvg}</span>
+            </button>
+
+            <button type="button" class="gpx-perk" data-perk-go="pdf">
+              <span class="gpx-perk__icon" aria-hidden="true">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><path d="M12 18v-6"></path><polyline points="9 15 12 18 15 15"></polyline></svg>
+              </span>
+              <span class="gpx-perk__body">
+                <b>Скачать тему в PDF</b>
+                <span>Кнопка внизу любой темы</span>
+              </span>
+              <span class="gpx-perk__arrow" aria-hidden="true">${arrowSvg}</span>
+            </button>
+
+            <button type="button" class="gpx-perk" data-perk-go="tests">
+              <span class="gpx-perk__icon" aria-hidden="true">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+              </span>
+              <span class="gpx-perk__body">
+                <b>Тесты без лимита</b>
+                <span>Сколько нужно — столько и решай</span>
+              </span>
+              <span class="gpx-perk__arrow" aria-hidden="true">${arrowSvg}</span>
+            </button>
+
+            <button type="button" class="gpx-perk" data-perk-go="profile">
+              <span class="gpx-perk__icon" aria-hidden="true">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"></path><path d="M16.5 8.5l1.5-1.5"></path></svg>
+              </span>
+              <span class="gpx-perk__body">
+                <b>Оформление профиля</b>
+                <span>Смайлик, рамки, фоны, бейдж</span>
+              </span>
+              <span class="gpx-perk__arrow" aria-hidden="true">${arrowSvg}</span>
+            </button>
+          </div>
+        </section>
+
+        <button type="button" class="gpx-manage" id="premiumManageBtn">Управление подпиской</button>
       </div>
     `;
+view.querySelectorAll('[data-perk-go]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const go = btn.dataset.perkGo;
+        if (go === 'quizzes') {
+          goldenErrorsTab();
+          const panel = view.querySelector('#premiumPanel');
+          if (panel) {
+            panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            panel.classList.add('is-pulsed');
+            setTimeout(() => panel.classList.remove('is-pulsed'), 800);
+          }
+          return;
+        }
 
-    const activateBtn = view.querySelector('#premiumActivateBtn');
-    if (activateBtn) {
-      activateBtn.id = 'premiumActivateBtn';
-      activateBtn.addEventListener('click', () => {
-        if (typeof window.__openPayModal === 'function') {
-          window.__openPayModal();
-        } else {
-          alert('Окно оплаты не загрузилось. Обнови страницу.');
+        if (go === 'profile') {
+          const tile = document.getElementById('tileEditProfile');
+          if (tile) tile.click();
+          else if (typeof window.__openProfileSheet === 'function') window.__openProfileSheet();
+          return;
+        }
+        if (go === 'pdf' || go === 'tests') {
+          const navLink = document.querySelector('.nav a[data-view="files"]');
+          if (navLink) { navLink.click(); window.scrollTo({ top: 0 }); }
         }
       });
-    }
+    });
 
-    // Клик по цене → плавный скролл к кнопке + подсветка
-    const priceBtn = view.querySelector('#goldenPriceBtn');
-    if (priceBtn) {
-      priceBtn.addEventListener('click', () => {
-        if (typeof window.__openPayModal === 'function') {
-          window.__openPayModal();
-        }
-      });
-    }
+    const manage = view.querySelector('#premiumManageBtn');
+    if (manage) manage.addEventListener('click', () => {
+      const ok = confirm('Отключить Golden? Все функции станут недоступны.');
+      if (ok) { window.doroPremium.deactivatePremium(); renderPremiumPage(); }
+    });
+
+    goldenErrorsTab();
+    return;
   }
+
+  // ---------- ВИТРИНА ДЛЯ БЕСПЛАТНЫХ ----------
+  view.innerHTML = `
+    <div class="gpx gpx--showcase">
+
+      <section class="gpx-shero">
+        <span class="gpx-word" aria-hidden="true">Golden</span>
+        <h1 class="gpx-shero__title">Учись как в последний раз.<br>Отдыхай как в первый.</h1>
+        <p class="gpx-shero__sub">doro держит ритм, пока ты держишь голову. Всё нужное — в одном месте, без суеты и лишних вкладок.</p>
+
+        <button type="button" class="gpx-price" id="gpxPriceBtn" aria-label="Перейти к оформлению Golden">
+          <span class="gpx-price__num">${price}</span>
+          <span class="gpx-price__cur">₽ / месяц</span>
+          <span class="gpx-price__tag">дешевле кофе</span>
+        </button>
+      </section>
+
+      <!-- ГЛАВНОЕ: PDF + ОФЛАЙН -->
+      <section class="gpx-benefit gpx-benefit--main">
+        <span class="gpx-benefit__badge">Главное</span>
+        <span class="gpx-benefit__icon" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><path d="M12 18v-6"></path><polyline points="9 15 12 18 15 15"></polyline></svg>
+        </span>
+        <div class="gpx-benefit__body">
+          <h3 class="gpx-benefit__title">Скачай тему — и читай без интернета</h3>
+          <p class="gpx-benefit__text">Одна кнопка — и тема превращается в аккуратный PDF. В метро, в поезде, в очереди — читаешь с телефона, ничего не грузится.</p>
+          <div class="gpx-benefit__points">
+            <span class="gpx-benefit__point">${checkSvg} Тема целиком — с таблицами и подсветкой</span>
+            <span class="gpx-benefit__point">${checkSvg} Файл остаётся навсегда</span>
+            <span class="gpx-benefit__point">${checkSvg} Работает офлайн</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="gpx-benefits-grid">
+        <div class="gpx-benefit">
+          <span class="gpx-benefit__icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"></path><path d="M16.5 8.5l1.5-1.5"></path></svg>
+          </span>
+          <div class="gpx-benefit__body">
+            <b class="gpx-benefit__title">Сделай профиль своим</b>
+            <span class="gpx-benefit__text">Смайлик-аватарка, рамки, фоны, бейдж рядом с именем — и тебя запоминают.</span>
+          </div>
+        </div>
+
+        <div class="gpx-benefit">
+          <span class="gpx-benefit__icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+          </span>
+          <div class="gpx-benefit__body">
+            <b class="gpx-benefit__title">Список ошибок</b>
+            <span class="gpx-benefit__text">Всё, где споткнулся — в одном месте, перед коллоквиумом.</span>
+          </div>
+        </div>
+
+        <div class="gpx-benefit">
+          <span class="gpx-benefit__icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+          </span>
+          <div class="gpx-benefit__body">
+            <b class="gpx-benefit__title">Тесты без лимита</b>
+            <span class="gpx-benefit__text">Прогоняй тему хоть двадцать раз — пока не закрепится.</span>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" class="gpx-cta" id="premiumActivateBtn">
+        Забрать Golden · ${price} ₽/мес
+      </button>
+      <p class="gpx-fine">Отмена в один клик. Без автосписаний без предупреждения.</p>
+    </div>
+  `;
+
+  const priceBtn = view.querySelector('#gpxPriceBtn');
+  if (priceBtn) priceBtn.addEventListener('click', () => {
+    if (typeof window.__openPayModal === 'function') window.__openPayModal();
+  });
+
+  const activateBtn = view.querySelector('#premiumActivateBtn');
+  if (activateBtn) activateBtn.addEventListener('click', () => {
+    if (typeof window.__openPayModal === 'function') window.__openPayModal();
+    else alert('Окно оплаты не загрузилось. Обнови страницу.');
+  });
+}
+
 function pluralTopicsCount(n) {
   const m10 = n % 10, m100 = n % 100;
   if (m10 === 1 && m100 !== 11) return 'тема';
@@ -4158,42 +4164,133 @@ function readQuizErrors() {
 }
 function saveQuizErrors(arr) {
   localStorage.setItem('doro.quizErrors', JSON.stringify(arr.slice(0, 200)));
+              if (typeof refreshReaderErrorsRow === 'function') refreshReaderErrorsRow();
+}
+// ============================================================
+//  GOLDEN: «МОИ ОШИБКИ» — строка в теме + модалка
+// ============================================================
+function topicErrorsCount() {
+  const subjKey = window.currentSubjectKey || '';
+  const meta = window.currentTopicMeta || {};
+  return readQuizErrors().filter(e =>
+    e.subjectKey === subjKey &&
+    (e.topicNum === (meta.num || '') || (e.topicTitle || '').trim() === (meta.title || '').trim())
+  ).length;
 }
 
+function refreshReaderErrorsRow() {
+  const row = document.querySelector('.reader-download--err');
+  if (!row) return;
+  const n = topicErrorsCount();
+  const count = row.querySelector('.reader-errors__count');
+  const sub = row.querySelector('.reader-download__sub');
+  if (count) count.textContent = n;
+  if (sub) sub.textContent = n
+    ? pluralErrors(n) + ' в тестах этой темы — разбери, пока не забылось'
+    : 'Ошибок в этой теме пока нет — реши тесты';
+}
+
+function openTopicErrorsModal() {
+  if (!window.doroPremium || !window.doroPremium.isPremiumActive()) return;
+
+  document.querySelectorAll('body > .gerr-modal').forEach(m => m.remove());
+
+  const subjKey = window.currentSubjectKey || '';
+  const meta = window.currentTopicMeta || {};
+  const subjectTitle = (window.subjects && window.subjects[subjKey]?.title) || subjKey || 'Раздел';
+
+  const all = readQuizErrors().map((e, i) => ({ ...e, _idx: i }));
+  const items = all.filter(e =>
+    e.subjectKey === subjKey &&
+    (e.topicNum === (meta.num || '') || (e.topicTitle || '').trim() === (meta.title || '').trim())
+  );
+
+  const modalEl = document.createElement('div');
+  modalEl.className = 'gerr-modal';
+  modalEl.setAttribute('aria-hidden', 'false');
+  modalEl.innerHTML = `
+    <div class="gerr-modal__backdrop" data-close-modal></div>
+    <div class="gerr-modal__box" role="dialog" aria-modal="true">
+      <div class="gerr-modal__head">
+        <div class="gerr-modal__head-text">
+          <span class="gerr-modal__subject">${escapeHtml(subjectTitle)}</span>
+          <h3 class="gerr-modal__title">${meta.num ? 'Тема ' + escapeHtml(meta.num) + ' · ' : ''}${escapeHtml(meta.title || 'Мои ошибки')}</h3>
+        </div>
+        <button type="button" class="gerr-modal__close" data-close-modal aria-label="Закрыть">×</button>
+      </div>
+      <div class="gerr-modal__body" id="gerrModalBody">
+        ${items.length ? items.map(it => `
+          <div class="gerr-item">
+            <div class="gerr-item__q">${escapeHtmlKeepSupSub(it.question || '')}</div>
+            <div class="gerr-item__a gerr-item__a--ok">
+              <span class="gerr-item__a-label">Верно</span>
+              <span class="gerr-item__a-text">${escapeHtmlKeepSupSub(it.correct || '')}</span>
+            </div>
+            ${it.chosen ? `
+              <div class="gerr-item__a gerr-item__a--bad">
+                <span class="gerr-item__a-label">Ты</span>
+                <span class="gerr-item__a-text">${escapeHtmlKeepSupSub(it.chosen)}</span>
+              </div>` : ''}
+            <button type="button" class="gerr-item__remove" data-remove-idx="${it._idx}">Выучил(а)</button>
+          </div>
+        `).join('') : '<p class="gerr-grid__empty">В этой теме ошибок пока нет.</p>'}
+      </div>
+      <div class="gerr-modal__foot">
+        ${items.length ? '<button type="button" class="golden-btn golden-btn--ghost" id="gerrClearTopic">Очистить ошибки темы</button>' : ''}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modalEl);
+  modalEl.classList.add('is-open');
+  document.body.classList.add('gerr-modal-open');
+
+  function closeModal() {
+    modalEl.classList.remove('is-open');
+    modalEl.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('gerr-modal-open');
+    setTimeout(() => { if (modalEl.parentNode) modalEl.remove(); }, 200);
+  }
+  modalEl.querySelectorAll('[data-close-modal]').forEach(el => el.addEventListener('click', closeModal));
+  document.addEventListener('keydown', function esc(e) {
+    if (e.key === 'Escape' && document.body.contains(modalEl)) closeModal();
+    else if (!document.body.contains(modalEl)) document.removeEventListener('keydown', esc);
+  });
+
+  modalEl.querySelector('#gerrModalBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-remove-idx]');
+    if (!btn) return;
+    const list = readQuizErrors();
+    list.splice(Number(btn.dataset.removeIdx), 1);
+    saveQuizErrors(list);
+    openTopicErrorsModal();
+    refreshReaderErrorsRow();
+  });
+
+  const clearBtn = modalEl.querySelector('#gerrClearTopic');
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    if (!confirm('Убрать все ошибки этой темы?')) return;
+    const rest = readQuizErrors().filter(e =>
+      !(e.subjectKey === subjKey &&
+        (e.topicNum === (meta.num || '') || (e.topicTitle || '').trim() === (meta.title || '').trim()))
+    );
+    saveQuizErrors(rest);
+    closeModal();
+    refreshReaderErrorsRow();
+  });
+}
 // ============================================================
-//  GOLDEN: История ошибок — современный дашборд
+//  GOLDEN: Ошибки — блок из двух окон
 // ============================================================
-let _goldenErrorsExpanded = false;
-let _goldenErrorsFilter = { subject: 'all', sort: 'count' };
+let _gbookFilter = 'all';
+let _gb2Expanded = false;
 
 function goldenErrorsTab() {
   const panel = document.getElementById('premiumPanel');
   if (!panel) return;
 
   const errors = readQuizErrors();
-  console.log('[goldenErrors] записей:', errors.length);
 
-  // ---------- пусто ----------
-  if (!errors.length) {
-    panel.innerHTML = `
-      <div class="gerr-empty">
-        <div class="gerr-empty__icon" aria-hidden="true">
-          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 11l3 3L22 4"></path>
-            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
-          </svg>
-        </div>
-        <h2 class="gerr-empty__title">Пока чисто</h2>
-        <p class="gerr-empty__text">
-          Здесь появятся вопросы, в которых ты ошибался в тестах.
-          Реши пару тестов — и увидишь, что стоит повторить.
-        </p>
-      </div>
-    `;
-    return;
-  }
-
-  // ---------- группируем по теме ----------
+  // группируем по темам
   const groups = new Map();
   errors.forEach((e, idx) => {
     const key = (e.subjectKey || 'unknown') + '::' + (e.topicNum || e.topicTitle || 'unknown');
@@ -4213,223 +4310,163 @@ function goldenErrorsTab() {
     if ((e.at || 0) > g.lastAt) g.lastAt = e.at || 0;
   });
 
-  let topics = [...groups.values()];
-
-  if (_goldenErrorsFilter.subject !== 'all') {
-    topics = topics.filter(t => t.subjectKey === _goldenErrorsFilter.subject);
-  }
-  if (_goldenErrorsFilter.sort === 'count') {
-    topics.sort((a, b) => b.items.length - a.items.length);
-  } else {
-    topics.sort((a, b) => b.lastAt - a.lastAt);
-  }
-
-  // ---------- сводка ----------
-  const totalErrors = errors.length;
+  const total = errors.length;
   const totalTopics = groups.size;
+  const lastAt = errors.reduce((m, e) => Math.max(m, e.at || 0), 0);
+  const lastStr = lastAt
+    ? new Date(lastAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+    : '';
 
-  const bySubject = new Map();
+  // разбивка по разделам
+  const subjMap = new Map();
   groups.forEach(g => {
-    if (!bySubject.has(g.subjectKey)) {
-      bySubject.set(g.subjectKey, { title: g.subjectTitle, count: 0 });
-    }
-    bySubject.get(g.subjectKey).count += g.items.length;
+    if (!subjMap.has(g.subjectKey)) subjMap.set(g.subjectKey, { title: g.subjectTitle, count: 0 });
+    subjMap.get(g.subjectKey).count += g.items.length;
   });
-  const subjectSummary = [...bySubject.entries()]
-    .sort((a, b) => b[1].count - a[1].count)
-    .slice(0, 4);
+  const subjectList = [...subjMap.entries()].sort((a, b) => b[1].count - a[1].count);
 
-  const subjectList = [...bySubject.entries()].map(([k, v]) => [k, v.title]);
+  const plErr = (n) => { const a = n % 10, b = n % 100; return (a === 1 && b !== 11) ? 'ошибка' : (a >= 2 && a <= 4 && (b < 10 || b >= 20)) ? 'ошибки' : 'ошибок'; };
+  const plTop = (n) => { const a = n % 10, b = n % 100; return (a === 1 && b !== 11) ? 'теме' : 'темах'; };
 
-  const renderTopicCard = (t) => {
-    const count = t.items.length;
-    const firstQ = t.items[0]?.question || '';
-    const newestAt = t.lastAt
-      ? new Date(t.lastAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
-      : '';
-    return `
-      <button type="button" class="gerr-card" data-topic-key="${escapeHtml(t.key)}">
-        <div class="gerr-card__top">
-          <span class="gerr-card__subject">${escapeHtml(t.subjectTitle)}</span>
-          <span class="gerr-card__count">${count}</span>
-        </div>
-        <div class="gerr-card__title">
-          ${t.topicNum ? `<span class="gerr-card__num">Тема ${escapeHtml(t.topicNum)}</span>` : ''}
-          <span class="gerr-card__name">${escapeHtml(t.topicTitle)}</span>
-        </div>
-        ${firstQ ? `<div class="gerr-card__preview">${escapeHtmlKeepSupSub(firstQ)}</div>` : ''}
-        <div class="gerr-card__foot">
-          <span class="gerr-card__plural">${pluralErrors(count)}</span>
-          ${newestAt ? `<span class="gerr-card__date">${newestAt}</span>` : ''}
-          <span class="gerr-card__arrow" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-          </span>
-        </div>
-      </button>
-    `;
-  };
+  const shown = (_gbookFilter === 'all')
+    ? [...groups.values()]
+    : [...groups.values()].filter(t => t.subjectKey === _gbookFilter);
+  shown.sort((a, b) => b.lastAt - a.lastAt);
+  const byKey = new Map(shown.map(t => [t.key, t]));
+
+  const itemHtml = (it) => `
+    <div class="gb2__item">
+      <p class="gb2__q">${escapeHtmlKeepSupSub(it.question || '')}</p>
+      <div class="gb2__a gb2__a--ok"><i>Верно</i><span>${escapeHtmlKeepSupSub(it.correct || '')}</span></div>
+      ${it.chosen ? `<div class="gb2__a gb2__a--bad"><i>Твой</i><span>${escapeHtmlKeepSupSub(it.chosen)}</span></div>` : ''}
+      <button type="button" class="gb2__learn" data-remove-idx="${it._idx}">Выучил(а)</button>
+    </div>
+  `;
 
   panel.innerHTML = `
-    <div class="gerr-head">
-      <div class="gerr-head__num-block">
-        <span class="gerr-head__num">${totalErrors}</span>
-        <span class="gerr-head__label">
-          ${pluralErrors(totalErrors)} · ${totalTopics} ${pluralTopicsCount(totalTopics)}
-        </span>
-      </div>
-      <div class="gerr-head__subjects">
-        ${subjectSummary.map(([k, s]) => `
-          <button type="button" class="gerr-head__subj" data-filter-subject="${escapeHtml(k)}" title="${escapeHtml(s.title)}">
-            <b>${s.count}</b>
-            <span>${escapeHtml(s.title)}</span>
-          </button>
-        `).join('')}
-      </div>
-    </div>
+    <div class="gb2 ${_gb2Expanded ? 'is-expanded' : ''}">
 
-    <div class="gerr-controls">
-      <div class="gerr-filters">
-        <button type="button" class="gerr-chip ${_goldenErrorsFilter.subject === 'all' ? 'is-active' : ''}" data-filter-subject="all">Все</button>
-        ${subjectList.map(([k, title]) => `
-          <button type="button" class="gerr-chip ${_goldenErrorsFilter.subject === k ? 'is-active' : ''}" data-filter-subject="${escapeHtml(k)}">${escapeHtml(title)}</button>
-        `).join('')}
-      </div>
-      <div class="gerr-sort">
-        <button type="button" class="gerr-sort__btn ${_goldenErrorsFilter.sort === 'count' ? 'is-active' : ''}" data-sort="count" title="По количеству">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
-        </button>
-        <button type="button" class="gerr-sort__btn ${_goldenErrorsFilter.sort === 'recent' ? 'is-active' : ''}" data-sort="recent" title="По дате">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
-        </button>
-      </div>
-    </div>
-
-    <div class="gerr-grid">
-      ${topics.length
-        ? topics.map(renderTopicCard).join('')
-        : `<div class="gerr-grid__empty">В этом разделе пока нет ошибок.</div>`}
-    </div>
-
-    <div class="gerr-actions">
-      <button type="button" class="golden-btn golden-btn--ghost" id="goldenErrorsClearAll">Очистить историю</button>
-    </div>
-
-    </div><!-- /.gerr-grid -->
-  `;
-
-  // Удаляем старую модалку от прошлого рендера
-  document.querySelectorAll('body > .gerr-modal').forEach(m => m.remove());
-
-  // Создаём модалку прямо в body (вне .view и .golden-panel — нет transform-предков)
-  const modalEl = document.createElement('div');
-  modalEl.className = 'gerr-modal';
-  modalEl.id = 'gerrModal';
-  modalEl.setAttribute('aria-hidden', 'true');
-  modalEl.innerHTML = `
-    <div class="gerr-modal__backdrop" data-close-modal></div>
-    <div class="gerr-modal__box" role="dialog" aria-modal="true">
-      <div class="gerr-modal__head">
-        <div class="gerr-modal__head-text">
-          <span class="gerr-modal__subject" id="gerrModalSubject"></span>
-          <h3 class="gerr-modal__title" id="gerrModalTitle"></h3>
+      <!-- ЛЕВОЕ ОКНО: лицевая панель -->
+      <aside class="gb2__side">
+        <div class="gb2__face">
+          <span class="gb2__eyebrow">Мои ошибки</span>
+          <span class="gb2__num">${total}</span>
+          <b class="gb2__label">${total ? plErr(total) + ' в тестах' : 'Пока чисто'}</b>
+          <span class="gb2__hint">${total
+            ? `собраны из ${totalTopics} ${plTop(totalTopics)}${lastStr ? ' · свежие — ' + lastStr : ''}`
+            : 'реши тесты — всё, где споткнёшься, появится здесь'}</span>
         </div>
-        <button type="button" class="gerr-modal__close" data-close-modal aria-label="Закрыть">×</button>
-      </div>
-      <div class="gerr-modal__body" id="gerrModalBody"></div>
-      <div class="gerr-modal__foot">
-        <button type="button" class="gerr-modal__open-topic" id="gerrModalOpenTopic">Перейти в тему →</button>
-      </div>
-    </div>
-  `;
-  document.body.appendChild(modalEl);
 
-  // ---------- фильтры/сортировка ----------
-  panel.querySelectorAll('[data-filter-subject]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      _goldenErrorsFilter.subject = btn.dataset.filterSubject || 'all';
-      goldenErrorsTab();
-    });
-  });
-  panel.querySelectorAll('[data-sort]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      _goldenErrorsFilter.sort = btn.dataset.sort || 'count';
-      goldenErrorsTab();
-    });
-  });
-
-  // ---------- открытие модалки темы ----------
-  const modal = modalEl;
-  const modalBody = modalEl.querySelector('#gerrModalBody');
-  const modalSubject = modalEl.querySelector('#gerrModalSubject');
-  const modalTitle = modalEl.querySelector('#gerrModalTitle');
-  const modalOpenTopic = modalEl.querySelector('#gerrModalOpenTopic');
-
-  function closeModal() {
-    modal.classList.remove('is-open');
-    modal.setAttribute('aria-hidden', 'true');
-    document.body.classList.remove('gerr-modal-open');
-  }
-  function openModalFor(topicKey) {
-    const t = groups.get(topicKey);
-    if (!t) return;
-
-    modalSubject.textContent = t.subjectTitle;
-    modalTitle.innerHTML = (t.topicNum ? `Тема ${escapeHtml(t.topicNum)} · ` : '') + escapeHtml(t.topicTitle);
-
-    modalBody.innerHTML = t.items.map(it => `
-      <div class="gerr-item">
-        <div class="gerr-item__q">${escapeHtmlKeepSupSub(it.question || '')}</div>
-        <div class="gerr-item__a gerr-item__a--ok">
-          <span class="gerr-item__a-label">Верно</span>
-          <span class="gerr-item__a-text">${escapeHtmlKeepSupSub(it.correct || '')}</span>
-        </div>
-        ${it.chosen ? `
-          <div class="gerr-item__a gerr-item__a--bad">
-            <span class="gerr-item__a-label">Ты</span>
-            <span class="gerr-item__a-text">${escapeHtmlKeepSupSub(it.chosen)}</span>
+        ${subjectList.length ? `
+          <div class="gb2__subjects">
+            <button type="button" class="gb2__subj ${_gbookFilter === 'all' ? 'is-on' : ''}" data-filter="all">
+              <span class="gb2__subj-name">Все разделы</span>
+              <span class="gb2__subj-bar"><span style="width:100%"></span></span>
+              <span class="gb2__subj-count">${total}</span>
+            </button>
+            ${subjectList.map(([k, s]) => `
+              <button type="button" class="gb2__subj ${_gbookFilter === k ? 'is-on' : ''}" data-filter="${escapeHtml(k)}">
+                <span class="gb2__subj-name">${escapeHtml(s.title)}</span>
+                <span class="gb2__subj-bar"><span style="width:${Math.max(8, Math.round((s.count / total) * 100))}%"></span></span>
+                <span class="gb2__subj-count">${s.count}</span>
+              </button>
+            `).join('')}
           </div>` : ''}
-        <button type="button" class="gerr-item__remove" data-remove-idx="${it._idx}">Выучил(а)</button>
+
+        ${total ? `<button type="button" class="gb2__clear" id="gbookClearAll">Очистить всё</button>` : ''}
+      </aside>
+
+      <!-- ПРАВОЕ ОКНО: сами ошибки -->
+      <div class="gb2__main">
+      <div class="gb2__pane">
+        ${shown.length ? shown.map(t => `
+          <section class="gb2__topic">
+            <header class="gb2__thead">
+              <span class="gb2__thead-text">
+                <span class="gb2__thead-subject">${escapeHtml(t.subjectTitle)}</span>
+                <b class="gb2__thead-title">${t.topicNum ? 'Тема ' + escapeHtml(t.topicNum) + ' · ' : ''}${escapeHtml(t.topicTitle)}</b>
+              </span>
+              <button type="button" class="gb2__thead-open" data-open-topic="${escapeHtml(t.key)}">Открыть тему →</button>
+            </header>
+            ${t.items.map(itemHtml).join('')}
+          </section>
+        `).join('') : `
+          <div class="gb2__empty">
+            <span class="gb2__empty-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </span>
+            <b>${_gbookFilter !== 'all' ? 'В этом разделе ошибок нет' : 'Ошибок нет — красота'}</b>
+            <span>${_gbookFilter !== 'all' ? 'Выбери другой раздел слева или реши его тесты.' : 'Решай тесты — здесь появится то, что стоит повторить.'}</span>
+          </div>
+        `}
       </div>
-    `).join('');
 
-    modalOpenTopic.onclick = () => {
-      closeModal();
-      _openTopicFromGolden(t.subjectKey, t.topicNum, t.topicTitle);
+      ${total && shown.length ? `<button type="button" class="gb2__expand" id="gb2ExpandBtn">${_gb2Expanded ? 'Свернуть ↑' : 'Раскрыть всё ↓'}</button>` : ''}
+      </div>
+
+    </div>
+  `;  
+  // высота правого окна = высоте левого (когда свёрнуто)
+  const paneEl = panel.querySelector('.gb2__pane');
+  const sideEl = panel.querySelector('.gb2__side');
+  const isMobile = window.matchMedia('(max-width: 720px)').matches;
+  if (paneEl && isMobile) paneEl.style.maxHeight = '';
+  else if (paneEl && sideEl && !_gb2Expanded) paneEl.style.maxHeight = sideEl.offsetHeight + 'px';
+  else if (paneEl) paneEl.style.maxHeight = '';
+
+  // затухание снизу — только когда список реально прокручивается
+  if (paneEl) {
+    const paintFade = () => {
+      const canScroll = paneEl.scrollHeight > paneEl.clientHeight + 4;
+      paneEl.classList.toggle('is-overflow', canScroll);
+      if (canScroll) paneEl.classList.toggle('is-at-end', paneEl.scrollTop + paneEl.clientHeight >= paneEl.scrollHeight - 8);
     };
-
-    modal.classList.add('is-open');
-    modal.setAttribute('aria-hidden', 'false');
-    document.body.classList.add('gerr-modal-open');
+    paneEl.addEventListener('scroll', paintFade, { passive: true });
+    window.addEventListener('resize', paintFade, { passive: true });
+    requestAnimationFrame(() => requestAnimationFrame(paintFade));
   }
 
-  modal.querySelectorAll('[data-close-modal]').forEach(el => {
-    el.addEventListener('click', closeModal);
-  });
-  document.addEventListener('keydown', function esc(e) {
-    if (e.key === 'Escape' && modal.classList.contains('is-open')) closeModal();
-    if (!document.body.contains(modal)) document.removeEventListener('keydown', esc);
-  });
 
-  panel.querySelectorAll('.gerr-card').forEach(card => {
-    card.addEventListener('click', () => openModalFor(card.dataset.topicKey));
-  });
-
-  // ---------- «Выучил(а)» ----------
-  modalBody.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-remove-idx]');
-    if (!btn) return;
-    const idx = Number(btn.dataset.removeIdx);
-    const all = readQuizErrors();
-    all.splice(idx, 1);
-    saveQuizErrors(all);
+  const expandBtn = panel.querySelector('#gb2ExpandBtn');
+  if (expandBtn) expandBtn.addEventListener('click', () => {
+    _gb2Expanded = !_gb2Expanded;
     goldenErrorsTab();
   });
 
-  // ---------- очистить ----------
-  const clearBtn = panel.querySelector('#goldenErrorsClearAll');
+  // фильтр по разделам
+
+  panel.querySelectorAll('[data-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      _gbookFilter = btn.dataset.filter || 'all';
+      _gb2Expanded = false;
+      goldenErrorsTab();
+    });
+  });
+
+  // «Выучил(а)»
+  panel.querySelectorAll('[data-remove-idx]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const all = readQuizErrors();
+      all.splice(Number(btn.dataset.removeIdx), 1);
+      saveQuizErrors(all);
+      goldenErrorsTab();
+    });
+  });
+
+  // переход в тему
+  panel.querySelectorAll('[data-open-topic]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const t = byKey.get(btn.dataset.openTopic);
+      if (t) _openTopicFromGolden(t.subjectKey, t.topicNum, t.topicTitle);
+    });
+  });
+
+  const clearBtn = panel.querySelector('#gbookClearAll');
   if (clearBtn) clearBtn.addEventListener('click', () => {
     if (!confirm('Очистить всю историю ошибок? Это необратимо.')) return;
     saveQuizErrors([]);
+    _gbookFilter = 'all';
+    _gb2Expanded = false;
     goldenErrorsTab();
   });
 }
@@ -4449,919 +4486,6 @@ function _openTopicFromGolden(subjectKey, topicNum, topicTitle) {
   if (navLink) navLink.click();
   setTimeout(() => openTopic(subjectKey, num || null), 60);
 }
-// ============================================================
-//  GOLDEN: Карточки для коллоквиума (листалка)
-// ============================================================
-const GOLDEN_CARDS_KEY = 'doro.goldenCards.v2';
-let _goldenCardsFilter = 'all';
-
-const GOLDEN_CARD_SETS = [
-  {
-    id: 'microbio_12',
-    title: 'Микра Коллок (12 тема)',
-    subtitle: 'Инфекция, иммунитет, иммунологические реакции',
-    subjectKey: 'microbio',
-    topicNum: '12',
-    topicTitle: 'Инфекция и иммунитет',
-    cards: [
-      {
-        q: '1. Понятия «инфекция», «инфекционный процесс», «инфекционная болезнь». Условия возникновения инфекционных болезней',
-        plan: [
-          'Инфекция / инфекционный процесс',
-          'Инфекционная болезнь',
-          'Бессимптомное течение',
-          'Условия возникновения'
-        ],
-        answer: [
-          'Инфекция — совокупность физиологических и патологических реакций макроорганизма при взаимодействии с патогенным или условно-патогенным микробом в определённых условиях среды.',
-          'Инфекционная болезнь — крайняя степень инфекционного процесса, всегда с нарушением гомеостаза и клиническими проявлениями.',
-          'Может протекать бессимптомно — бактерионосительство или латентная инфекция.',
-          'Условия: инфицирующая доза, вирулентность возбудителя, восприимчивость макроорганизма, факторы окружающей среды (в первую очередь социальные).'
-        ]
-      },
-      {
-        q: '2. Роль микроба-возбудителя в возникновении инфекции. Критерии патогенности. Вирулентность, методы её определения',
-        plan: [
-          'Патогенные и условно-патогенные микробы',
-          'Группы по внутриклеточному паразитированию',
-          'Патогенность',
-          'Критерии патогенности',
-          'Токсины',
-          'Вирулентность и единицы измерения'
-        ],
-        answer: [
-          'Патогенные микробы — паразиты, утратившие ряд ферментных систем; условно-патогенные вызывают болезнь лишь при особых условиях (большая доза, угнетение резистентности).',
-          'По паразитированию: облигатные внутриклеточные (хламидии, риккетсии), факультативные (менингококки, микобактерии), внеклеточные (лептоспиры, холерный вибрион).',
-          'Патогенность — потенциальная генетически детерминированная способность вызывать инфекционный процесс; видовой полидетерминантный признак.',
-          'Критерии: инфективность (сохранение во внешней среде и передача), инвазивность (проникновение, размножение, распространение), тропизм, токсичность.',
-          'Экзотоксины — белки, термолабильны, специфичны, высокоиммуногенны, можно получить анатоксин. Эндотоксины — ЛПС, термостабильны, неспецифичны, низкоиммуногенны, анатоксин не получить.',
-          'Вирулентность — мера патогенности, фенотипическое проявление генотипа. Единицы: Dcl (гибель 100%), Dlm (гибель 95%), LD50 (гибель 50% животных).'
-        ]
-      },
-      {
-        q: '3. Факторы адгезии, её механизмы',
-        plan: [
-          'Адгезия',
-          'Неспецифическая',
-          'Специфическая',
-          'Чем осуществляют'
-        ],
-        answer: [
-          'Адгезия — прилипание микробов к клеткам организма, первый этап колонизации.',
-          'Неспецифическая — Ван-дер-ваальсовы силы, гидрофобность клетки, водородные связи.',
-          'Специфическая — химические структуры микроба взаимодействуют с рецепторами клеток-мишеней.',
-          'Осуществляют: пили (ворсинки), белки и тейхоевые кислоты, капсула (микрокапсула).'
-        ]
-      },
-      {
-        q: '4. Факторы инвазии микроорганизмов. Ферменты бактерий как факторы инвазии и агрессии',
-        plan: [
-          'Инвазия',
-          'Пути распространения',
-          'Ферменты, разрушающие ткани',
-          'Ферменты, разрушающие клетки',
-          'Ферменты, разрушающие функциональные молекулы'
-        ],
-        answer: [
-          'Инвазия — проникновение через барьеры в глубь тканей и распространение по организму.',
-          'Пути: гематогенный, лимфогенный, по нервным волокнам (вирусы).',
-          'Разрушающие ткани: гиалуронидаза, нейраминидаза, эластаза, коллагеназа.',
-          'Разрушающие клетки: лецитиназа, ДНК-аза.',
-          'Разрушающие функциональные молекулы: плазмокоагулаза (свёртывание плазмы), фибринолизин (разрушение фибрина).'
-        ]
-      },
-      {
-        q: '5. Антропонозы, зоонозы, сапронозы. Пути проникновения микробов в организм больного, тропизм микробов',
-        plan: [
-          'Антропонозы',
-          'Зоонозы',
-          'Сапронозы',
-          'Входные ворота',
-          'Тропизм и политропность'
-        ],
-        answer: [
-          'Антропонозы — резервуар и источник заражения — человек.',
-          'Зоонозы — резервуар — животные (млекопитающие, членистоногие).',
-          'Сапронозы — резервуар — субстраты внешней среды.',
-          'Входные ворота — слизистые, кожные покровы, конъюнктива; особые — кровь.',
-          'Тропизм — способность проникать через определённые ткани и поражать определённые органы (лиганд-рецепторное взаимодействие); условно-патогенные обладают политропностью.'
-        ]
-      },
-      {
-        q: '6. Формы инфекции: экзогенная, эндогенная, очаговая, генерализованная, моно- и смешанная, вторичная. Реинфекция, суперинфекция',
-        plan: [
-          'По происхождению',
-          'По локализации',
-          'По количеству возбудителей',
-          'Повторное проявление'
-        ],
-        answer: [
-          'Экзогенная — возбудитель из внешней среды; эндогенная — вызвана микробом, постоянно присутствующим в организме.',
-          'Очаговая — ограничена одним органом или тканью; генерализованная — распространение по всему организму (бактериемия, сепсис, септикопиемия).',
-          'Моноинфекция — один возбудитель; смешанная (микст) — два или несколько.',
-          'Вторичная — присоединение другого возбудителя; реинфекция — повторное заражение тем же возбудителем после выздоровления; суперинфекция — тем же возбудителем до выздоровления.'
-        ]
-      },
-      {
-        q: '7. Динамика развития инфекционного процесса. Периоды и этапы',
-        plan: [
-          'Инкубационный',
-          'Продромальный',
-          'Разгар',
-          'Исход',
-          'Этапы процесса'
-        ],
-        answer: [
-          'Инкубационный — от проникновения возбудителя до первых признаков; микроб размножается, клиники нет.',
-          'Продромальный — первые неспецифические проявления (недомогание, субфебрильная температура).',
-          'Разгар — клинически выраженные специфические симптомы, максимум возбудителя и токсинов.',
-          'Исход: выздоровление, бактерионосительство, хронизация, летальный исход.',
-          'Этапы: адгезия → колонизация → инвазия → пенетрация (у некоторых) → генерализация; сопровождаются агрессией (капсула, ферменты, токсины).'
-        ]
-      },
-      {
-        q: '8. Динамика развития инфекционного процесса (клинические периоды и этапы взаимодействия микроба с организмом)',
-        plan: [
-          'Инфекционный процесс',
-          'Два подхода',
-          'Периоды болезни',
-          'Этапы процесса',
-          'Агрессия'
-        ],
-        answer: [
-          'Инфекционный процесс — совокупность реакций макроорганизма при взаимодействии с микробом в определённых условиях среды.',
-          'Динамику рассматривают с двух сторон: клинические периоды болезни и этапы взаимодействия микроба с организмом.',
-          'Периоды: инкубационный, продромальный, разгар, исход (выздоровление, носительство, хронизация, летальный исход).',
-          'Этапы: адгезия, колонизация, инвазия, пенетрация, генерализация.',
-          'Агрессия — противостояние защитным факторам: капсула, белок А, протеазы, каталаза, плазмокоагулаза, фибринолизин, токсины.'
-        ]
-      },
-      {
-        q: '9. Понятие об иммунитете. Классификация видов и форм. Врождённый и приобретённый иммунитет',
-        plan: [
-          'Иммунитет',
-          'Неспецифические и специфические механизмы',
-          'Врождённый',
-          'Приобретённый',
-          'Естественный и искусственный',
-          'Стерильный и нестерильный'
-        ],
-        answer: [
-          'Иммунитет — совокупность процессов и механизмов, обеспечивающих постоянство внутренней среды (антигенного гомеостаза).',
-          'Неспецифические механизмы действуют на любой фактор одинаково; специфические формируются на конкретный антиген.',
-          'Врождённый: видовой (невосприимчивость вида) и индивидуальный (неспецифическая резистентность индивида).',
-          'Приобретённый: активный (выработка антител после попадания антигена) и пассивный (введение готовых антител).',
-          'Естественный активный — постинфекционный; естественный пассивный — плацентарный (IgG); искусственный активный — поствакцинальный; искусственный пассивный — постсывороточный.',
-          'Стерильный — сохраняется после исчезновения возбудителя; нестерильный — только при наличии возбудителя (туберкулёз, бруцеллёз).'
-        ]
-      },
-      {
-        q: '10. Неспецифические факторы защиты организма: гуморальные и клеточные',
-        plan: [
-          'Неспецифическая резистентность',
-          'Анатомические барьеры',
-          'Клеточные факторы',
-          'NK-клетки',
-          'Гуморальные факторы'
-        ],
-        answer: [
-          'Неспецифическая резистентность — способность сопротивляться внешним воздействиям, в том числе инфекционным агентам.',
-          'Барьеры: кожа, слизистые (муцин, лизоцим, IgA, мерцательный эпителий), кислая среда влагалища, сальные и потовые железы, лимфоузлы.',
-          'Клеточные факторы: фагоциты (микрофаги и макрофаги).',
-          'NK-клетки — лимфоцитоподобные клетки с гранулами, без рецепторов Т- и В-лимфоцитов; цитотоксичны к опухолевым и поражённым вирусом клеткам (перфорины, гранзимы, апоптоз).',
-          'Гуморальные: лизоцим, бета-лизины, трансферрин, лактоферрин, СРБ, амилоиды А и Р, пропердин, система комплемента.'
-        ]
-      },
-      {
-        q: '11. Центральные и периферические органы иммунитета. В- и Т-лимфоциты, их субпопуляции, функции',
-        plan: [
-          'Центральные органы',
-          'Периферические органы',
-          'В-лимфоциты',
-          'Т-хелперы',
-          'Т-киллеры',
-          'Т-супрессоры'
-        ],
-        answer: [
-          'Центральные: красный костный мозг, тимус, лимфоидная ткань тонкого кишечника (Пейеровы бляшки); у птиц — бурса Фабрициуса.',
-          'Периферические: селезёнка, лимфоузлы.',
-          'В-лимфоциты (10–15%) созревают в костном мозге; секретируют антитела, формируют клетки памяти, представляют антиген Т-хелперам; маркер — МНС II.',
-          'Т-хелперы (CD4+) распознают антиген на АПК, продуцируют интерлейкины для В-лимфоцитов (Т2) и Т-киллеров (Т1), участвуют в ГЗТ.',
-          'Т-киллеры (CD8+) лизируют клетки, поражённые вирусом, опухолевые, внутриклеточные паразиты (перфорины, гранзимы, апоптоз).',
-          'Т-супрессоры регулируют силу иммунного ответа.'
-        ]
-      },
-      {
-        q: '12. Фагоцитоз, фагоцитирующие клетки, функции. Стадии, завершённый и незавершённый фагоцитоз. Показатели активности. Значение антител',
-        plan: [
-          'Фагоцитоз',
-          'Микрофаги и макрофаги',
-          'Функции',
-          'Стадии',
-          'Завершённый и незавершённый',
-          'Показатели и значение антител'
-        ],
-        answer: [
-          'Фагоцитоз — поглощение и переваривание чужеродных частиц и клеток.',
-          'Микрофаги — гранулоциты крови (нейтрофилы — главные); макрофаги — моноциты и тканевые макрофаги (Купфера, альвеолярные, микроглия и др.).',
-          'Функции: фагоцитоз микробов и продуктов распада, синтез комплемента, цитокинов, лизоцима, презентация антигенов.',
-          'Стадии: хемотаксис → адгезия (опсонизация) → эндоцитоз (фагосома → фаголизосома) → переваривание (O2-зависимое и O2-независимое).',
-          'Завершённый — полное переваривание; незавершённый — микробы не погибают и могут размножаться в фагоците.',
-          'Показатели: фагоцитарный показатель (% фагоцитирующих клеток) и фагоцитарный индекс (среднее число микробов в фагоците); антитела активируют фагоцитоз (опсонизация) и придают ему специфичность.'
-        ]
-      },
-      {
-        q: '13. Гуморальные факторы неспецифической защиты: пропердин, комплемент, лизоцим, бета-лизины, трансферрин, лактоферрин, СРБ. Характеристика и значение оценки',
-        plan: [
-          'Лизоцим и бета-лизины',
-          'Трансферрин и лактоферрин',
-          'СРБ и белки острой фазы',
-          'Пропердин',
-          'Комплемент',
-          'Значение оценки'
-        ],
-        answer: [
-          'Лизоцим разрушает пептидогликан (активен против грамположительных); бета-лизины повреждают ЦПМ спорообразующих грамположительных бактерий.',
-          'Трансферрин и лактоферрин конкурируют с микробами за железо, обладают бактерицидными свойствами.',
-          'СРБ — белок острой фазы, преципитирует продукты распада клеток, активирует комплемент по альтернативному пути и фагоцитоз; амилоиды А и Р также активируют комплемент и хемотаксис.',
-          'Пропердин — гамма-глобулин, активирует комплемент по альтернативному пути.',
-          'Комплемент — 9 фракций сывороточных белков (10% белков сыворотки); функции: иммунный лизис, воспаление, хемотаксис, опсонизация, аллергические реакции, активация свёртывания, регуляция иммунного ответа.',
-          'Оценка показателей используется для оценки иммунного статуса человека.'
-        ]
-      },
-      {
-        q: '14. Комплемент, его характеристика и функции. Классический и альтернативный пути активации. Определение титра комплемента',
-        plan: [
-          'Комплемент',
-          'Функции',
-          'Классический путь',
-          'Альтернативный путь',
-          'Лектиновый путь',
-          'Определение титра'
-        ],
-        answer: [
-          'Комплемент — система сывороточных белков-ферментов, 9 фракций, 10% белков сыворотки; в сыворотке в неактивном состоянии, синтезируются печенью и макрофагами.',
-          'Функции: иммунный лизис, индукция воспаления, хемотаксис и опсонизация, аллергические реакции немедленного типа, активация свёртывания, регуляция иммунного ответа.',
-          'Классический путь активируется комплексом Аг–Ат, начинается с С1; С3а–С5а — анафилотоксины; С5–С9 — мембраноатакующий комплекс → лизис клетки.',
-          'Альтернативный путь активируется ЛПС, пептидогликаном, вирусами, факторами D и B, пропердином, ионами Mg и Ca; начинается сразу с С3.',
-          'Лектиновый путь начинается с лектина (MBL), связывающего маннозу бактериальных оболочек, через MASP-I и MASP-II активирует С4 и С2.',
-          'Титр комплемента — наименьшее количество, вызывающее полный гемолиз; рабочая доза в РСК выше титра на 20–30%.'
-        ]
-      },
-      {
-        q: '15. Антигены, их свойства. Классификация. Полноценные антигены, гаптены и полугаптены',
-        plan: [
-          'Антигены',
-          'Свойства',
-          'Специфичность и эпитоп',
-          'По химической природе',
-          'По способности вызвать иммунный ответ',
-          'По происхождению'
-        ],
-        answer: [
-          'Антигены — вещества, несущие признаки генетически чужеродной информации и вызывающие иммунный ответ.',
-          'Свойства: чужеродность, макромолекулярность, жёсткая химическая структура, поглощение макрофагами с сохранением детерминант.',
-          'Специфичность определяется аминокислотным составом, концевыми аминокислотами, вторичной и третичной структурой, антигенными детерминантами (эпитопами, 6–8 до 20 АК).',
-          'По химической природе: белки, полисахариды, липиды, нуклеиновые кислоты.',
-          'Полноценные антигены обладают выраженной антигенностью и иммуногенностью; гаптены — слабые иммуногены, нужен адъювант; полугаптены (йод, бром, витамины, новокаин) становятся антигеном только в связи с белком.',
-          'По происхождению: экзогенные, эндогенные (аутоантигены, забарьерные, гетероантигены, видовые, внутривидовые, органные, органоидные).'
-        ]
-      },
-      {
-        q: '16. Антигенная структура бактериальной клетки. Основные свойства бактериальных антигенов. Микробная мимикрия',
-        plan: [
-          'Группо-, видо- и типоспецифические антигены',
-          'Н-антиген',
-          'О-антиген',
-          'К-антиген',
-          'Vi-антиген и протективные антигены',
-          'Микробная мимикрия'
-        ],
-        answer: [
-          'Различают группоспецифические (у разных видов рода), видоспецифические (у всех представителей вида) и типоспецифические (серотипы, серовары) антигены.',
-          'Н-антигены — жгутиковые, локализуются в жгутиках (флагеллин), термолабильны.',
-          'О-антигены — соматические, связаны с клеточной стенкой (ЛПС грамотрицательных, тейхоевые кислоты, полисахариды, белки), чаще термостабильны.',
-          'К-антигены — капсульные, на поверхности клеточной стенки, кислые полисахариды, могут маскировать О-антиген.',
-          'Vi-антиген — капсулоподобная структура, усиливает вирулентность; протективные антигены — с выраженной иммуногенностью, играют ключевую роль в патогенности (капсула пневмококка, сибиреязвенной палочки).',
-          'Микробная мимикрия — сходство антигенных детерминант микроба и хозяина, из-за чего микроб не распознаётся как чужеродный и сохраняется в организме.'
-        ]
-      },
-      {
-        q: '17. Антитела, основные классы иммуноглобулинов, строение и функции. Защитная роль антител',
-        plan: [
-          'Антитела',
-          'Строение',
-          'Fab- и Fc-фрагменты',
-          'IgA',
-          'IgG',
-          'IgM',
-          'IgE и IgD'
-        ],
-        answer: [
-          'Антитела — гамма-глобулины, специфически связывающиеся с антигеном и участвующие в иммунологических реакциях.',
-          'Структурная единица — мономер: 2 лёгкие (L) и 2 тяжёлые (H) цепи, соединённые дисульфидными связями; по тяжёлым цепям выделяют 5 классов — G, M, A, E, D.',
-          'Fab-фрагмент связывает антигенную детерминанту и определяет валентность; Fc-фрагмент несёт рецепторы к комплементу, фагоцитам, тучным клеткам, для прохождения через плаценту (IgG).',
-          'IgA — сывороточный (мономер, 10–15%) и секреторный (ди- или тример с J и S-пептидами); не связывает комплемент, не проходит плаценту; нейтрализует антигены, препятствует адгезии микробов на эпителии.',
-          'IgG — 70–80%, мономер, подтипы G1–G4; проходит плаценту, обеспечивает гуморальный иммунитет новорождённого; нейтрализация токсинов, вирусов, бактерий, опсонизация, иммунный лизис, аллергические реакции немедленного типа.',
-          'IgM — пентамер, 10 центров связывания, 5–10%, филогенетически древний; образуется в начале первичного ответа, самый активный активатор комплемента по классическому пути, не проходит плаценту; участвует в бактериолизе, опсонизации.',
-          'IgE — реагин (0,002%), цитофилен к тучным клеткам и базофилам, участвует в ГНТ I типа; IgD — 0,2%, рецептор предшественников В-лимфоцитов, не связывает комплемент, не проходит плаценту.'
-        ]
-      },
-      {
-        q: '18. Местный антиинфекционный иммунитет. Роль секреторных антител',
-        plan: [
-          'Местный иммунитет',
-          'Секреторный IgA: форма',
-          'Синтез и локализация',
-          'Функции'
-        ],
-        answer: [
-          'Местный иммунитет — защита против возбудителей кишечных и воздушно-капельных инфекций; большую роль играют неспецифические факторы и секреторные IgA.',
-          'Секреторный IgA — полимер (ди- или тример, 4–6-валентный), содержит J и S-пептиды, молекулярная масса 350 кДа, 13S.',
-          'Синтезируется В-лимфоцитами и плазматическими клетками только в пределах слизистых и выделяется в их секреты.',
-          'Не активирует комплемент, но связывает и нейтрализует антигены, препятствует адгезии микробов на эпителии и генерализации инфекции в пределах слизистых, регулирует состав нормальной микрофлоры.'
-        ]
-      },
-      {
-        q: '19. Гуморальный иммунный ответ, клетки и кооперация. Динамика антител. Первичный и вторичный иммунный ответ',
-        plan: [
-          'Гуморальный ответ',
-          'Фазы',
-          'Клетки: АПК, Т-хелперы, В-лимфоциты',
-          'Клеточная кооперация',
-          'Динамика антител',
-          'Первичный и вторичный ответ'
-        ],
-        answer: [
-          'Гуморальный иммунный ответ — выработка антител (иммуноглобулинов) на антиген; антитела не разрушают антиген, а привлекают факторы врождённого иммунитета.',
-          'Две фазы: индуктивная (48 ч — от попадания антигена до начала выработки антител) и продуктивная (до 4 нед — продукция антител и уничтожение антигена).',
-          'АПК (макрофаги, дендритные клетки, В-лимфоциты) имеют МНС II; Т-хелперы распознают антиген на АПК и продуцируют интерлейкины; В-лимфоциты секретируют антитела и формируют клетки памяти.',
-          'Кооперация: АПК распознаёт и процессирует антиген → выделяет ИЛ-1 → дифференцировка Т-хелперов → ИЛ-2 → дифференцировка В-лимфоцитов → плазматические клетки продуцируют антитела.',
-          'Динамика антител: латентная фаза → логарифмическая → стационарная → фаза снижения.',
-          'Первичный ответ: латентная фаза 3–5 сут, логарифмическая 7–15 сут, первые IgM, затем IgG; вторичный: латентная фаза от нескольких часов до 1–2 сут, сразу IgG, более высокие титры и длительное сохранение.'
-        ]
-      },
-      {
-        q: '20. Клеточный иммунный ответ, клетки и механизмы. Способы выявления. Аллергический метод диагностики',
-        plan: [
-          'Когда возникает',
-          'Клеточная кооперация',
-          'Тгзт',
-          'Тцтл',
-          'Аллергический метод'
-        ],
-        answer: [
-          'Возникает при внутриклеточном паразитизме возбудителя, отторжении трансплантата, ГЗТ, противоопухолевом иммунитете; носит нестерильный характер.',
-          'Кооперация: АПК распознаёт антиген, выделяет ИЛ-1 → дифференцировка Т-хелперов → дифференцировка Т-эффекторов → Тгзт, Тцтл, Т-клетки памяти.',
-          'Тгзт выделяют лимфокины, привлекают фагоциты, формируют ГЗТ и специфическое воспаление.',
-          'Тцтл (Т-киллеры) разрушают клетки, инфицированные бактериями и вирусами, и опухолевые клетки.',
-          'Аллергический метод — кожные пробы с аллергенами внутрикожно; учёт через 48–72 ч: папула — положительная проба (есть клеточный ответ и микроб), отсутствие реакции — отрицательная.'
-        ]
-      },
-      {
-        q: '21. Цитокины, их роль в иммунном ответе',
-        plan: [
-          'Цитокины',
-          'Свойства',
-          'По механизмам действия',
-          'Группы цитокинов'
-        ],
-        answer: [
-          'Цитокины — гормоноподобные медиаторы, продуцируемые иммунокомпетентными клетками, которые сами служат мишенями их действия; пептиды или гликопротеиды, действующие аутокринно, паракринно или межсистемно.',
-          'Свойства: синтезируются при естественном и специфическом иммунитете, активны в очень низких концентрациях, медиаторы иммунной и воспалительной реакций, плейотропны, действуют синергично или антагонистично.',
-          'По механизмам действия: ростовые (контроль продукции иммунокомпетентных клеток), провоспалительные, регулирующие клеточный и гуморальный ответ, с собственными эффекторными функциями (противовирусной, цитотоксической).',
-          'Группы: интерлейкины (1–17) — регуляция активации, роста и дифференцировки лимфоцитов; факторы роста — стимулируют гемопоэз; интерфероны — противовирусный, противоопухолевый, иммуномодулирующий эффект; цитотоксины (ФНО) — некроз опухолей, провоспалительное действие.'
-        ]
-      },
-      {
-        q: '22. Методы иммунологической диагностики инфекционных болезней (собственно иммунный, серологический, аллергический), их цель и интерпретация',
-        plan: [
-          'Собственно иммунный метод',
-          'РИФ',
-          'ИФА',
-          'Серологический метод',
-          'Парные сыворотки',
-          'Аллергический метод'
-        ],
-        answer: [
-          'Собственно иммунный метод — индикация и идентификация антигена в материале с помощью иммунологических реакций; экспресс-диагностика (реакции преципитации, нейтрализации, РИФ, ИФА, РИА).',
-          'РИФ — меченые флуорохромом антитела; прямой метод Кунса (обработка материала меченой сывороткой) и непрямой (двухэтапный, выявляет антиген и антитела).',
-          'ИФА — метка ферментом (пероксидаза, щелочная фосфатаза), интенсивность окраски хромогена соответствует количеству комплексов Аг–Ат; чаще твердофазная модификация.',
-          'Серологический метод — обнаружение антител в сыворотке больного и определение их титра (РА, РНГА, РСК) с помощью диагностикумов.',
-          'Парные сыворотки берут с интервалом 5, 7, 10 дней; диагностически значим рост титра в 4 раза и более (инфекционные антитела); титр анамнестических и прививочных антител не меняется.',
-          'Аллергический метод — кожные пробы с аллергенами; учёт через 48–72 ч: папула — положительная проба (есть клеточный иммунный ответ и микроб), отсутствие реакции — отрицательная.'
-        ]
-      },
-      {
-        q: '23. Реакция агглютинации, её варианты, механизм. Нагрузочные реакции (РНГА). Агглютинирующие сыворотки и диагностикумы',
-        plan: [
-          'Иммунные реакции',
-          'Реакция агглютинации',
-          'Механизм',
-          'Применение',
-          'Нагрузочные реакции',
-          'Диагностикумы и агглютинирующие сыворотки'
-        ],
-        answer: [
-          'Иммунные реакции идут между Аг и Ат при эквивалентном соотношении в растворе электролита, обратимы, компоненты не претерпевают необратимых изменений.',
-          'Реакция агглютинации — «склеивание» корпускулярного антигена под действием антител в присутствии электролита с образованием хлопьев.',
-          'Механизм — «феномен решётки».',
-          'Применение: идентификация бактерий (ориентировочная РА на стекле) и серологическая диагностика (развёрнутая РА — титр и природа антител).',
-          'Нагрузочные реакции — антиген на носителе: эритроциты (РНГА), латекс (латексная агглютинация), убитые микробные клетки (коагглютинация), активированный уголь (угольная конгломерация).',
-          'Диагностикумы — препараты со специфическими антигенами (бактериальные, эритроцитарные) для определения антител; агглютинирующие сыворотки получают иммунизацией кроликов, применяют для идентификации микробов; адсорбированные сыворотки содержат только типовые или видовые антитела.'
-        ]
-      },
-      {
-        q: '24. Реакция преципитации, её варианты, механизм, применение. Преципитирующие сыворотки',
-        plan: [
-          'Реакция преципитации',
-          'Варианты',
-          'Модификации',
-          'Преципитирующие сыворотки',
-          'Применение'
-        ],
-        answer: [
-          'Реакция преципитации — осаждение мелкодисперсного растворимого антигена под действием антител в присутствии электролита; очень чувствительна в отношении антигена.',
-          'Варианты: кольцепреципитация (видовая принадлежность белка, выявление растворённого Аг), преципитация в агаре (экзотоксины бактерий), в геле (антитела и классы Ig), флокуляция (титрование анатоксинов и антитоксических сывороток).',
-          'Модификации: иммуноэлектрофорез (белковые фракции сыворотки), радиальная иммунодиффузия по Манчини (классы иммуноглобулинов), иммуноблотинг.',
-          'Преципитирующие сыворотки получают иммунизацией кроликов антигенами, экстрактами и токсинами; титр — максимальное разведение антигена, при котором идёт реакция; выпускаются с титром не менее 1:100000.',
-          'Применение: диагностика инфекций (сибирская язва, чума, туляремия, дифтерия), судебно-медицинская экспертиза для определения видовой принадлежности белка.'
-        ]
-      },
-      {
-        q: '25. Реакции иммунного лизиса (бактериолиза, гемолиза). Компоненты реакций, практическое применение',
-        plan: [
-          'Реакция иммунного лизиса',
-          'Реакция бактериолиза',
-          'Бактериолиз in vivo',
-          'Бактериолиз in vitro',
-          'Реакция гемолиза',
-          'Применение гемолиза'
-        ],
-        answer: [
-          'Реакция иммунного лизиса — растворение цельноклеточного антигена, соединённого с антителом, в присутствии комплемента.',
-          'Реакция бактериолиза — при соединении иммунной сыворотки с живыми бактериями в присутствии комплемента происходит лизис микробов (15–20 мин); комплемент действует только в составе комплекса «клетка + лизин».',
-          'In vivo — метод определения холерного вибриона: морским свинкам вводят смесь культуры с иммунной и нормальной сывороткой, исследуют экссудат; в опыте — стадии бактериолиза, контрольная свинка погибает.',
-          'In vitro — смесь культуры, инактивированной иммунной сыворотки и комплемента; в контроле с нормальной сывороткой — обильный рост, в опыте — значительно меньше колоний или полное отсутствие роста.',
-          'Реакция гемолиза — эритроциты лизируются гемолизинами в присутствии комплемента; мутная взвесь превращается в ярко-красную прозрачную жидкость («лаковая кровь»); гемолитическая сыворотка строго специфична.',
-          'Гемолиз используют как показатель адсорбции комплемента в диагностических реакциях (РСК), для определения количества комплемента в сыворотке крови.'
-        ]
-      },
-      {
-        q: '26. Реакция связывания комплемента, компоненты. Определение титра и рабочей дозы комплемента, гемолитической сыворотки и антигена. Применение РСК',
-        plan: [
-          'Два этапа и две системы',
-          'Компоненты',
-          'Подготовка сыворотки и антигена',
-          'Титрование гемолитической сыворотки и комплемента',
-          'Титрование антигена',
-          'Проведение и учёт'
-        ],
-        answer: [
-          'РСК идёт в два этапа при участии двух систем: первая — антиген + антитело + комплемент (при соответствии антитела антигену комплемент связывается); вторая — гемолитическая сыворотка + эритроциты — индикатор: при положительном результате гемолиза нет, при отрицательном — полный гемолиз.',
-          'Компоненты: антиген, исследуемая сыворотка, комплемент, гемолитическая сыворотка, 3% взвесь эритроцитов барана, физиологический раствор.',
-          'Сыворотку прогревают при 56 °C 30 мин для инактивации собственного комплемента; антикомплементарность устраняют термолизом, жирорастворителями, спиртами.',
-          'Титр гемолитической сыворотки — наибольшее разведение, вызывающее полный гемолиз; в опыт берут тройной титр. Титр комплемента — наименьшее количество, вызывающее полный гемолиз; рабочая доза выше титра на 20–30%.',
-          'Титр антигена — наименьшая доза, при которой прекращается задержка гемолиза; рабочая доза вдвое меньше титра (во избежание антикомплементарного действия).',
-          'Учёт: положительная реакция — полная задержка гемолиза (жидкость бесцветная, эритроциты на дне); отрицательная — полный гемолиз (интенсивно розовая жидкость).'
-        ]
-      },
-      {
-        q: '27. Неполные антитела, их характеристика. Обнаружение неполных антител к резус-фактору у беременных (реакция Кумбса прямая и непрямая)',
-        plan: [
-          'Неполные антитела',
-          'Принцип реакции Кумбса',
-          'Прямая реакция Кумбса',
-          'Непрямая реакция Кумбса'
-        ],
-        answer: [
-          'Неполные (блокирующие) антитела специфически связываются с антигеном, но не образуют видимой глазом макромолекулярной структуры в реакциях агглютинации и преципитации.',
-          'Принцип: при наличии неполных антител на эритроцитах происходит агглютинация при инкубации с антиглобулиновой сывороткой (прямой тест) или с разведениями сыворотки пациента и сенсибилизированными эритроцитами донора (непрямой тест).',
-          'Прямая реакция Кумбса — определение антител в крови ребёнка: эритроциты резус-положительного плода соединены с неполными антителами к резус-фактору, перешедшими через плаценту от резус-отрицательной матери; отмытые эритроциты добавляют к антиглобулиновой сыворотке, агглютинация указывает на наличие неполных антител.',
-          'Непрямая реакция Кумбса — определение титра антител к резус-фактору в крови матери в два этапа: сенсибилизация стандартных эритроцитов неполными антителами исследуемой сыворотки, затем агглютинация сенсибилизированных эритроцитов антиглобулиновой сывороткой; контроль с резус-положительными эритроцитами даёт агглютинацию, с резус-отрицательными — нет.'
-        ]
-      },
-      {
-        q: '28. Иммунофлуоресценция (прямая и непрямая) в диагностике инфекционных болезней. Компоненты реакции и оборудование',
-        plan: [
-          'Иммунофлуоресценция',
-          'Прямой метод Кунса',
-          'Непрямой метод Кунса',
-          'Люминесцирующие и антиглобулиновые сыворотки'
-        ],
-        answer: [
-          'Иммунофлуоресценция — метод с использованием меченых антител; метка — краситель, дающий свечение в ультрафиолетовых лучах (изоцианат флуоресцеина, флуорохром).',
-          'Прямой метод: материал на стекле обрабатывают меченой флуорохромом диагностической сывороткой, отмывают от непрореагировавших антител; комплекс выявляют по свечению под люминесцентным микроскопом.',
-          'Непрямой метод: первый этап — немеченая диагностическая сыворотка, второй — меченая флуорохромом антиглобулиновая сыворотка; можно выявлять как антиген, так и наличие и титр специфических антител.',
-          'Люминесцирующие сыворотки — иммунные сыворотки с антителами, мечеными флуоресцирующими красителями (прочная химическая связь с глобулиновой фракцией); антиглобулиновые сыворотки содержат антитела к иммуноглобулинам человека или кролика.'
-        ]
-      },
-      {
-        q: '29. Реакция нейтрализации токсина антитоксином, практическое применение. Анатоксины, антитоксические сыворотки, их получение, титрование, применение',
-        plan: [
-          'Реакция нейтрализации',
-          'Учёт in vivo',
-          'Анатоксин',
-          'Антитоксическая сыворотка',
-          'Титрование сыворотки'
-        ],
-        answer: [
-          'Реакция нейтрализации — способность антител нейтрализовать токсины, вирусы, яды змей; используется для индикации и идентификации токсинов и вирусов.',
-          'PH не даёт видимого результата in vitro, учитывается по биопробе на животных или в культуре ткани; пример — проба Шика для оценки напряжённости антитоксического иммунитета.',
-          'Анатоксин — обезвреженный токсин, полученный обработкой экзотоксина формалином и теплом; не ядовит, сохраняет антигенные и иммуногенные свойства; сила действия измеряется в ИЕ, титруют в реакции флоккуляции; используется как вакцина и для получения антитоксических сывороток.',
-          'Антитоксическая сыворотка — гетерологичная сыворотка с антителами к токсину, получают гипериммунизацией лошадей анатоксинами; содержание антитоксина выражается в МЕ (ВОЗ).',
-          'Титрование: к анатоксину известной силы добавляют разные объёмы сыворотки — реакция через 15–20 мин при эквивалентном соотношении; или в реакции нейтрализации смешивают токсин (100 MDL) с разными объёмами сыворотки, вводят животным и по выживанию определяют минимальный объём, нейтрализующий токсин, с перерасчётом МЕ на 1 мл.'
-        ]
-      },
-      {
-        q: '30. Реакция флокуляции, компоненты реакции, практическое применение',
-        plan: [
-          'Реакция флокуляции',
-          'Компоненты',
-          'Механизм',
-          'Применение'
-        ],
-        answer: [
-          'Реакция флокуляции используется для титрования антитоксических сывороток, токсинов и анатоксинов.',
-          'В качестве антигена участвует токсин или анатоксин; компоненты — токсины, анатоксины, антитоксины (антитоксические сыворотки).',
-          'При смешивании в эквивалентных соотношениях с антитоксической сывороткой появляется помутнение, затем рыхлый осадок; механизм сходен с реакцией преципитации.',
-          'Применение — титрование антитоксических сывороток, токсинов и анатоксинов.'
-        ]
-      },
-      {
-        q: '31. Иммуноферментный анализ в диагностике инфекций (выявление микробных антигенов или антител), компоненты реакции',
-        plan: [
-          'Принцип ИФА',
-          'Ферменты и субстраты',
-          'Твердофазная модификация',
-          'Что выявляют'
-        ],
-        answer: [
-          'ИФА основан на использовании в качестве метки антител ферментов, разлагающих субстрат с образованием окрашенных продуктов (хромогена); интенсивность окраски соответствует количеству комплексов Аг–Ат + фермент.',
-          'Ферменты: пероксидаза, щелочная фосфатаза; субстрат для пероксидазы — перекись водорода, хромогены — 5-аминосалициловая кислота, ортофенилендиамин и др.',
-          'Чаще используется твердофазная модификация: на твёрдом материале сорбируют Аг (или Ат), затем добавляют остальные ингредиенты серологической реакции.',
-          'Позволяет выявлять как микробные антигены, так и антитела; обладает высокой чувствительностью.'
-        ]
-      },
-      {
-        q: '32. Индикация микробных антигенов в патологическом материале с помощью иммунологических реакций',
-        plan: [
-          'Индикация антигенов',
-          'Материал для исследования',
-          'Основные методы',
-          'Преимущества',
-          'Ограничения'
-        ],
-        answer: [
-          'Индикация микробных антигенов — обнаружение и идентификация антигенов возбудителя непосредственно в патологическом материале с помощью иммунологических реакций; цель — быстрая (экспресс) этиологическая диагностика без выделения чистой культуры.',
-          'Материал зависит от локализации инфекции: кровь (генерализованные инфекции), ликвор (менингиты), мокрота и бронхоальвеолярный лаваж (пневмонии), моча (инфекции мочевыводящих путей), соскобы, мазки, биоптаты (местные поражения).',
-          'Методы: РИФ (прямой и непрямой), ИФА (твердофазная модификация), реакция преципитации (растворимые антигены), реакция агглютинации (корпускулярные антигены, латекс-агглютинация, коагглютинация), РИА (изотопная метка).',
-          'Преимущества: быстрота (результат в течение часов), возможность диагностики при невозможности выделить культуру (антибиотикотерапия, труднокультивируемые возбудители), высокая специфичность за счёт моноклональных или высокоспецифичных поликлональных антител.',
-          'Ограничения: необходима достаточная концентрация антигена в материале; возможны ложноположительные результаты при перекрёстных реакциях; требуются стандартизированные диагностические препараты.'
-        ]
-      },
-      {
-        q: '33. Теории иммунитета: Эрлиха, Ерне, Бернета',
-        plan: [
-          'Теория боковых цепей Эрлиха',
-          'Сетевая теория Ерне',
-          'Клонально-селекционная теория Бернета',
-          'Сравнение'
-        ],
-        answer: [
-          'Теория боковых цепей Эрлиха (гуморальная): клетки несут рецепторы («боковые цепи»), специфически связывающиеся с антигенами; при встрече с антигеном рецепторы отделяются и циркулируют в крови как антитела; впервые сформулирован принцип специфичности, заложены основы гуморального направления; не объясняла клеточный иммунитет, память, толерантность.',
-          'Сетевая теория Ерне: антитела обладают антигенными свойствами (идиотипами) и вызывают образование анти-идиотипических антител; формируется идиотипическая сеть — саморегулирующаяся система взаимодействующих антител и лимфоцитов, регулирующая силу иммунного ответа; объяснила регуляцию ответа и гомеостаз лимфоцитов; не объясняет генерацию разнообразия антител до встречи с антигеном.',
-          'Клонально-селекционная теория Бернета: в организме заранее существует огромное разнообразие лимфоцитов с уникальными рецепторами; антиген не формирует антитело, а отбирает (селекционирует) клон с комплементарным рецептором; отобранный клон размножается и дифференцируется в эффекторные клетки и клетки памяти; запрет на аутореактивные клоны в эмбриональном периоде — основа толерантности; стала фундаментом современной иммунологии, объяснила специфичность, память, толерантность и вторичный ответ; не объясняет происхождение разнообразия рецепторов.',
-          'Сравнение: Эрлих — объект объяснения гуморальный ответ (боковые цепи, специфичность); Ерне — регуляция ответа (идиотипическая сеть); Бернет — специфичность, память, толерантность (клональная селекция).'
-        ]
-      },
-      {
-        q: '34. Иммунологическая толерантность, её виды, механизмы. Иммунологический паралич Фелтона',
-        plan: [
-          'Иммунологическая толерантность',
-          'Виды',
-          'Особенности и условия формирования',
-          'Механизмы',
-          'Паралич Фелтона'
-        ],
-        answer: [
-          'Иммунологическая толерантность — неотвечаемость организма на тот или иной антиген: резко снижаются или отсутствуют антитела, замедляется отторжение трансплантата, снижается или отсутствует ГЗТ.',
-          'Врождённая — неспособность отвечать на собственные антигены (селекция клонов к собственным антигенам); приобретённая — неспособность отвечать на данный антиген клеточной или гуморальной формой ответа, всегда ограничена во времени.',
-          'Особенности: индуцируется только антигеном, специфична, проявляется в разной степени. Условия формирования: эмбриональный период и новорождённость, хорошая растворимость антигена, большая доза, малая молекулярная масса, повреждение или удаление тимуса. Может быть полной, неполной, временной.',
-          'Механизмы: Т- и В-супрессоры; уничтожение Т- и В-клонов с рецепторами к определённым антигенам; ограничение взаимодействия АПК и лимфоцитов; индивидуальные генетические особенности иммунного ответа.',
-          'Иммунологический паралич Фелтона — перенасыщение иммунных клеток антигенами.'
-        ]
-      },
-      {
-        q: '35. Иммунологическая память, клетки, механизм',
-        plan: [
-          'Иммунологическая память',
-          'Механизмы формирования',
-          'В-клетки памяти',
-          'Т-клетки памяти'
-        ],
-        answer: [
-          'Иммунологическая память — способность индивидуума реагировать по вторичному типу, т.е. ускоренно и усиленно при повторном введении того антигена, которым он был иммунизирован ранее.',
-          'Два механизма формирования: длительная персистенция антигена в организме; дифференцировка Т- и В-лимфоцитов в малые лимфоциты.',
-          'В-клетки памяти — 1% всех В-лимфоцитов, претерпевают несколько митозов, живут несколько лет, синтез антител умеренный, при повторном введении антигена быстрее реагируют синтезом IgG, депонируются в периферических лимфоидных органах.',
-          'Т-клетки памяти (CD4+) — претерпевают несколько митозов, длительно живут, при повторном контакте с антигеном быстро реагируют.'
-        ]
-      },
-      {
-        q: '36. Вакцины живые, убитые, химические, анатоксины, синтетические. Современные рекомбинантные вакцины. Принципы получения, механизмы иммунитета. Адъюванты',
-        plan: [
-          'Живые вакцины',
-          'Убитые вакцины',
-          'Химические вакцины',
-          'Анатоксины',
-          'Синтетические и рекомбинантные вакцины',
-          'Адъюванты'
-        ],
-        answer: [
-          'Живые вакцины содержат жизнеспособные аттенуированные штаммы с пониженной вирулентностью, но сохранёнными антигенными и иммуногенными свойствами; создают прочный и длительный иммунитет, близкий к постинфекционному; примеры: полиомиелит, корь, паротит, грипп, чума, туберкулёз, бруцеллёз, сибирская язва.',
-          'Убитые вакцины содержат взвесь цельных микробных клеток, инактивированных физическими и химическими методами (нагревание, УФ, формалин, фенол, спирт, ацетон, мертиолят); иммунитет менее напряжённый, при повторном введении достаточно стойкий; вводятся парентерально (брюшной тиф, холера, коклюш).',
-          'Химические вакцины содержат специфические антигены, извлечённые из микробной клетки химическими веществами (протективные антигены поверхности, клеточной стенки или мембраны); обладают низкой иммуногенностью, поэтому вводятся с адъювантами (менингококковая инфекция, холера).',
-          'Анатоксины получают из бактериальных экзотоксинов обработкой формалином и теплом; токсины утрачивают токсичность, но сохраняют антигенные и иммуногенные свойства; адсорбируют на гидроокиси алюминия (адъювант); применяют для антитоксического иммунитета (дифтерия, столбняк, газовая гангрена, стафилококковая инфекция).',
-          'Синтетические вакцины — выделение эпитопов и их химический синтез; рекомбинантные — гены протективных антигенов, встроенные в непатогенные штаммы (векторные вакцины).',
-          'Адъюванты — вещества, сами не обладающие антигенными свойствами, но усиливающие иммунный ответ на введённый с ними антиген.'
-        ]
-      }
-    ]
-  }
-];
-
-// ---------- Пользовательские карточки ----------
-function readGoldenCards() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(GOLDEN_CARDS_KEY) || '[]');
-    return Array.isArray(raw) ? raw : [];
-  } catch (e) { return []; }
-}
-function saveGoldenCards(arr) {
-  localStorage.setItem(GOLDEN_CARDS_KEY, JSON.stringify(arr));
-}
-
-function getAllGoldenCards() {
-  const sets = GOLDEN_CARD_SETS.map(set => ({
-    ...set,
-    isSet: true,
-    cards: set.cards.map((c, i) => ({
-      id: `${set.id}__${i}`,
-      ...c,
-      subjectKey: set.subjectKey,
-      topicNum: set.topicNum,
-      topicTitle: set.topicTitle,
-      setId: set.id
-    }))
-  }));
-
-  const userCards = readGoldenCards().map(c => ({ ...c, isSet: false }));
-  const userGroup = userCards.length
-    ? [{
-        id: 'user',
-        title: 'Мои карточки',
-        subtitle: 'Создано вручную',
-        isSet: false,
-        cards: userCards
-      }]
-    : [];
-
-  return [...sets, ...userGroup];
-}
-
-function _subjectTitleOf(key) {
-  return (window.subjects && window.subjects[key]?.title) || key || 'Без раздела';
-}
-
-// ---------- Листалка ----------
-let _goldenCardStack = [];
-let _goldenCardIndex = 0;
-let _goldenCardFlipped = false;
-let _goldenCardsKnown = new Set();
-
-function pluralCards(n) {
-  const m10 = n % 10, m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return 'карточка';
-  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return 'карточки';
-  return 'карточек';
-}
-
-function goldenCardsTab() {
-  const panel = document.getElementById('premiumPanel');
-  if (!panel) return;
-
-  const sets = getAllGoldenCards();
-  const totalCards = sets.reduce((s, set) => s + set.cards.length, 0);
-
-  if (_goldenCardsFilter !== 'all' && !sets.find(s => s.id === _goldenCardsFilter)) {
-    _goldenCardsFilter = 'all';
-  }
-
-  const visibleSets = _goldenCardsFilter === 'all'
-    ? sets
-    : sets.filter(s => s.id === _goldenCardsFilter);
-
-  const deck = visibleSets.flatMap(s => s.cards);
-
-  panel.innerHTML = `
-    <div class="golden-stats-head">
-      <h2 class="golden-panel__title">Карточки</h2>
-      <div class="golden-stats-summary">
-        <span><b>${totalCards}</b> ${pluralCards(totalCards)}</span>
-        ${_goldenCardsKnown.size ? `<span class="golden-stats-summary__sep">·</span><span><b>${_goldenCardsKnown.size}</b> знаю</span>` : ''}
-      </div>
-    </div>
-
-    <p class="golden-cards__hint">
-      Вопрос и план ответа на лицевой стороне. Расскажи по плану — потом переверни и сверься.
-      Листай стрелками или свайпом.
-    </p>
-
-    <div class="golden-stats-controls">
-      <div class="golden-stats-filters">
-        <button type="button" class="golden-filter-chip ${_goldenCardsFilter === 'all' ? 'is-active' : ''}" data-card-set="all">
-          Все наборы
-        </button>
-        ${sets.map(set => `
-          <button type="button" class="golden-filter-chip ${_goldenCardsFilter === set.id ? 'is-active' : ''}" data-card-set="${escapeHtml(set.id)}">
-            ${escapeHtml(set.title)}
-          </button>
-        `).join('')}
-      </div>
-    </div>
-
-    ${deck.length
-      ? `<div class="flash-deck" id="flashDeck"></div>`
-      : `<p class="golden-panel__empty">Пока нет карточек.</p>`
-    }
-  `;
-
-  panel.querySelectorAll('[data-card-set]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      _goldenCardsFilter = btn.dataset.cardSet || 'all';
-      _goldenCardStack = [];
-      _goldenCardIndex = 0;
-      _goldenCardFlipped = false;
-      goldenCardsTab();
-    });
-  });
-
-  if (!deck.length) return;
-
-  _goldenCardStack = deck;
-  if (_goldenCardIndex >= deck.length) _goldenCardIndex = 0;
-  _goldenCardFlipped = false;
-
-  const deckEl = panel.querySelector('#flashDeck');
-  renderFlashDeck(deckEl);
-}
-
-function renderFlashDeck(deckEl) {
-  if (!deckEl) return;
-  const deck = _goldenCardStack;
-  const total = deck.length;
-  const idx = _goldenCardIndex;
-  const card = deck[idx];
-  if (!card) return;
-
-  const isKnown = _goldenCardsKnown.has(card.id);
-
-  const planHtml = Array.isArray(card.plan) && card.plan.length
-    ? `<div class="flash-card__plan">
-         <div class="flash-card__label">План ответа</div>
-         <ol class="flash-card__plan-list">
-           ${card.plan.map(p => `<li>${escapeHtmlKeepSupSub(p)}</li>`).join('')}
-         </ol>
-       </div>`
-    : '';
-
-  deckEl.innerHTML = `
-    <div class="flash-deck__head">
-      <span class="flash-deck__set">${escapeHtml(_subjectTitleOf(card.subjectKey))}${card.topicNum ? ' · Тема ' + escapeHtml(card.topicNum) : ''}</span>
-      <span class="flash-deck__counter"><b>${idx + 1}</b> / ${total}</span>
-    </div>
-
-    <div class="flash-deck__stage">
-      <button type="button" class="flash-deck__nav flash-deck__nav--prev" id="flashPrev" ${idx === 0 ? 'disabled' : ''} aria-label="Предыдущая">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
-      </button>
-
-      <div class="flash-card ${_goldenCardFlipped ? 'is-flipped' : ''}" id="flashCard" tabindex="0" role="button" aria-label="Перевернуть карточку">
-        <div class="flash-card__inner">
-          <div class="flash-card__face flash-card__face--front">
-            <div class="flash-card__badge">Вопрос</div>
-            <div class="flash-card__q">${escapeHtmlKeepSupSub(card.q || '')}</div>
-            ${planHtml}
-            <div class="flash-card__hint">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-              Расскажи по плану, потом переверни
-            </div>
-          </div>
-
-          <div class="flash-card__face flash-card__face--back">
-            <div class="flash-card__badge">Ответ</div>
-            <div class="flash-card__answer">
-              <div class="flash-card__label">Ответ по плану</div>
-              ${Array.isArray(card.answer)
-                ? `<ol class="flash-card__answer-list">
-                     ${card.answer.map((a, i) => `
-                       <li>
-                         <span class="flash-card__answer-num">${i + 1}</span>
-                         <span class="flash-card__answer-text">${escapeHtmlKeepSupSub(a)}</span>
-                       </li>
-                     `).join('')}
-                   </ol>`
-                : `<p>${escapeHtmlKeepSupSub(card.answer || '')}</p>`
-              }
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <button type="button" class="flash-deck__nav flash-deck__nav--next" id="flashNext" ${idx === total - 1 ? 'disabled' : ''} aria-label="Следующая">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-      </button>
-    </div>
-
-    <div class="flash-deck__actions">
-      <button type="button" class="flash-deck__known ${isKnown ? 'is-active' : ''}" id="flashKnow">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-        ${isKnown ? 'Знаю' : 'Отметить «знаю»'}
-      </button>
-      <button type="button" class="flash-deck__flip" id="flashFlip">Перевернуть</button>
-    </div>
-
-    <div class="flash-deck__progress">
-      <span style="width:${((idx + 1) / total) * 100}%"></span>
-    </div>
-  `;
-
-  const flashCard = deckEl.querySelector('#flashCard');
-
-  function flip() {
-    _goldenCardFlipped = !_goldenCardFlipped;
-    flashCard.classList.toggle('is-flipped', _goldenCardFlipped);
-  }
-
-  flashCard.addEventListener('click', flip);
-  flashCard.addEventListener('keydown', (e) => {
-    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); }
-    if (e.key === 'ArrowLeft') { e.preventDefault(); goPrev(); }
-    if (e.key === 'ArrowRight') { e.preventDefault(); goNext(); }
-  });
-
-  deckEl.querySelector('#flashFlip').addEventListener('click', flip);
-
-  deckEl.querySelector('#flashKnow').addEventListener('click', () => {
-    const id = card.id;
-    if (_goldenCardsKnown.has(id)) _goldenCardsKnown.delete(id);
-    else _goldenCardsKnown.add(id);
-    renderFlashDeck(deckEl);
-  });
-
-  deckEl.querySelector('#flashPrev').addEventListener('click', goPrev);
-  deckEl.querySelector('#flashNext').addEventListener('click', goNext);
-
-  function goPrev() {
-    if (_goldenCardIndex === 0) return;
-    _goldenCardIndex--;
-    _goldenCardFlipped = false;
-    renderFlashDeck(deckEl);
-  }
-  function goNext() {
-    if (_goldenCardIndex >= _goldenCardStack.length - 1) return;
-    _goldenCardIndex++;
-    _goldenCardFlipped = false;
-    renderFlashDeck(deckEl);
-  }
-
-  let sx = 0, sy = 0, tracking = false;
-  flashCard.addEventListener('touchstart', (e) => {
-    const t = e.touches[0];
-    sx = t.clientX; sy = t.clientY; tracking = true;
-  }, { passive: true });
-  flashCard.addEventListener('touchend', (e) => {
-    if (!tracking) return;
-    tracking = false;
-    const t = e.changedTouches[0];
-    const dx = t.clientX - sx;
-    const dy = t.clientY - sy;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
-      if (dx < 0) goNext(); else goPrev();
-    }
-  }, { passive: true });
-}
-
-  // Диспетчер вкладок Golden: вызывает нужную функцию рендера
-  function renderGoldenTabContent(tab) {
-    if (tab === 'quizzes') {
-      goldenErrorsTab();
-    } else if (tab === 'cards') {
-      goldenCardsTab();
-    }
-  }
-  window.renderGoldenTabContent = renderGoldenTabContent;
-
   function showView(name) {
     Object.values(views).forEach(v => { if (v) v.classList.remove('is-active'); });
     const v = views[name];
@@ -7455,6 +6579,71 @@ async function updateProfileStats() {
     }
   }
 }
+
+// ============================================================
+//  ЖИВОЕ ПРЕВЬЮ РЕДАКТОРА + починка вложенности peModal
+// ============================================================
+(function fixPeModal() {
+  const modal = document.getElementById('peModal');
+  if (!modal) return;
+
+  // «контейнер в контейнере»: position:fixed ломается, если предок с transform/overflow.
+  // Пересаживаем модалку прямо в body — один раз.
+  if (modal.parentElement !== document.body) document.body.appendChild(modal);
+
+  function classify(input) {
+    const hints = [
+      (input.placeholder || '') + ' ' + (input.getAttribute('aria-label') || ''),
+      (input.closest('.pe-row, .pe-section, label') || {}).textContent || ''
+    ].join(' ').toLowerCase();
+    if (/групп/.test(hints) && !/не выб|указ/i.test(input.placeholder || '')) return 'group';
+    if (/статус/.test(hints)) return 'status';
+    if (/имя/.test(hints)) return 'name';
+    return null;
+  }
+
+  function refreshDraft() {
+    if (!window.__peDraft) window.__peDraft = {};
+    modal.querySelectorAll('input[type="text"], input:not([type]), select').forEach(inp => {
+      const kind = classify(inp);
+      if (kind) window.__peDraft[kind] = inp.value.trim();
+    });
+    if (typeof window.__paintProfilePreview === 'function') window.__paintProfilePreview();
+  }
+
+  modal.addEventListener('input', (e) => {
+    if (e.target.matches('input, select')) refreshDraft();
+  });
+  modal.addEventListener('change', (e) => {
+    if (e.target.matches('input, select')) refreshDraft();
+  });
+
+  // при открытии — сбросить черновик, чтобы превью рисовалось от актуального профиля
+  const origOpen = window.__peOpen;
+  window.__peOpen = function () {
+    window.__peDraft = null;
+    if (typeof origOpen === 'function') origOpen();
+    refreshDraft();
+  };
+
+  // «Сохранить» — применить черновик к профилю; «Отмена» — выбросить
+  modal.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const label = (btn.textContent || '').trim().toLowerCase();
+    const draft = window.__peDraft;
+    if (!draft) return;
+    if (label === 'сохранить') {
+      if (draft.name) user.name = draft.name;
+      if (draft.status) user.status = draft.status;
+      if (draft.group) user.group = draft.group;
+      window.__peDraft = null;
+      saveUser(); renderProfile(); syncProfileToCloud();
+    } else if (label === 'отмена') {
+      window.__peDraft = null;
+    }
+  });
+})();
 
 // Запускаем, когда Firebase готов
 window.addEventListener('doro:cloud-ready', updateProfileStats);

@@ -104,6 +104,30 @@ function createCloudApi(initialUser) {
       const snapshot = await getCountFromServer(collection(db, 'users'));
       return snapshot.data().count;
     },
+    async getUsersByGroup(group) {
+      const norm = v => String(v || '').trim().replace(/[\s.·]+/g, '').toUpperCase();
+      const want = norm(group);
+      if (!want) return [];
+      try {
+        const snap = await getDocs(collection(db, 'users'));
+        return snap.docs.map(d => {
+          const v = d.data() || {};
+          return {
+            uid: d.id,
+            name: v.name || '',
+            group: v.group || '',
+            status: v.status || '',
+            color: v.color || '#3b82f6',
+            avatarEmoji: v.avatarEmoji || ''
+          };
+        }).filter(u => u.name && norm(u.group) === want);
+      } catch (e) {
+        console.warn('[firebase] getUsersByGroup failed:', e);
+        throw e; // пробрасываем — панель покажет настоящую причину
+      }
+    },
+
+
 
     // НОВЫЙ МЕТОД: Собирает статистику для профиля
     async getStats() {
