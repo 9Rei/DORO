@@ -164,6 +164,7 @@ window.subjects = {
     num: "04", title: "Микробиология",
     author: "Сюзи Петросян",
     topics: [
+      { num: "15", title: "Генетика микроорганизмов", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-12-12", file: "content/microbio/15.md" },
       { num: "14", title: "Бактериофаги", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-12-05", file: "content/microbio/14.md" },
       { num: "13", title: "Асептика и антисептика", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-11-28", file: "content/microbio/13.md" },
       { num: "12", title: "Коллоквиум по разделу: Инфекция и иммунитет", steps: ["Прочитать файлик коллоквиума"], date: "2026-11-23", file: "content/microbio/12.md", shortFile: "content/microbio/12К.md", tabs: ["theory", "short"]},
