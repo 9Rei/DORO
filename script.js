@@ -144,6 +144,7 @@ window.subjects = {
     author: "Мария Прокопьева",
     tabs: ["theory", "preparations"],
     topics: [
+      {num: "32", title: "Морфологическая характеристика органов женской половой системы", steps: ["Прочитать файлик", "Решить тест"], date: "2026-12-7", file: "content/histology/ГИСТА_32.md", pdf: "content/histology/32П.pdf" },
       {num: "31", title: "Морфологическая характеристика органов мужской половой системы", steps: ["Прочитать файлик", "Решить тест"], date: "2026-11-28", file: "content/histology/ГИСТА_31.md", pdf: "content/histology/31П.pdf" },
       { num: "30", title: "Морфологическая характеристика органов выделительной системы. Морфологическая характеристика почек", steps: ["Прочитать файлик", "Решить тест"], date: "2026-11-21", file: "content/histology/ГИСТА_30.md", pdf: "content/histology/30П.pdf" },
       { num: "29", title: "Морфологическая характеристика органов эндокринной системы", steps: ["Прочитать файлик", "Решить тест"], date: "2026-11-16", file: "content/histology/ГИСТА_29.md", pdf: "content/histology/29П.pdf" },
