@@ -144,6 +144,7 @@ window.subjects = {
     author: "Мария Прокопьева",
     tabs: ["theory", "preparations"],
     topics: [
+      { num: "36", title: "ЭКЗАМЕН", steps: ["Прочитать файлик", "Повторить препараты"], date: "2027-01-22", file: "content/histology/ГИСТА_ЭКЗАМЕН.md", pdf: "content/histology/ПРЕПАРАТЫ_ЭКЗАМЕН.pdf", "content/histology/КРАТКИЙ_ЭКЗАМЕН.pdf" },
       { num: "33", title: "Коллоквиум по разделу Oрганы выделительной системы, Органы эндокринной системы, Органы мужской половой системы, Органы женской половой системы. Диагностика препаратов", steps: ["Прочитать файлик"], date: "2026-12-14", file: "content/histology/ГИСТА_33.md", pdf: "content/histology/33П.pdf", tasksPdf: ["content/histology/ЗАДАЧИ_33.pdf"] },
       { num: "32", title: "Морфологическая характеристика органов женской половой системы", steps: ["Прочитать файлик", "Решить тест"], date: "2026-12-07", file: "content/histology/ГИСТА_32.md", pdf: "content/histology/32П.pdf" },
       { num: "31", title: "Морфологическая характеристика органов мужской половой системы", steps: ["Прочитать файлик", "Решить тест"], date: "2026-11-28", file: "content/histology/ГИСТА_31.md", pdf: "content/histology/31П.pdf" },
