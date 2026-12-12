@@ -19248,3 +19248,32 @@ body.dark .profile-stat-pill .stat-date {
 [data-theme="dark"] #pePreviewCard[data-bg="minimal"] {
   background: rgba(20, 23, 15, 0.6);
 }
+/* ============================================================
+   ФОРМУЛЫ (MathJax): не уезжают за экран
+   ============================================================ */
+mjx-container {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+}
+
+/* Выключные формулы ($$...$$) — на отдельной строке, по центру */
+mjx-container[display="true"] {
+  display: block;
+  margin: 1em 0;
+  text-align: center;
+  padding: 3px 0; /* чтобы полоса прокрутки не наезжала на знаки */
+}
+
+/* Внутри таблиц — скроллится сам блок таблицы, формулы не должны его ломать */
+.reader__table-wrap .reader__table mjx-container {
+  max-width: none;
+}
+
+/* Убираем серый фон скроллбара на формулах (macOS/мобилки и так без него) */
+mjx-container::-webkit-scrollbar { height: 6px; }
+mjx-container::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--subject-accent, var(--accent)) 35%, transparent);
+  border-radius: 999px;
+}
