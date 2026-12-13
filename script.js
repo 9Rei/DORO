@@ -144,7 +144,7 @@ window.subjects = {
     author: "Мария Прокопьева",
     tabs: ["theory", "preparations"],
     topics: [
-      { num: "36", title: "ЭКЗАМЕН", steps: ["Прочитать файлик", "Повторить препараты"], date: "2027-01-22", file: "content/histology/ГИСТА_ЭКЗАМЕН.md", tasksPdf: ["content/histology/ПРЕПАРАТЫ_ЭКЗАМЕН(1).pdf", "content/histology/ПРЕПАРАТЫ ЭКЗАМЕН (2).pdf"] },
+      { num: "36", title: "ЭКЗАМЕН", steps: ["Прочитать файлик", "Повторить препараты"], date: "2027-01-22", file: "content/histology/ГИСТА_ЭКЗАМЕН.md", tasksPdf: ["content/histology/ПРЕПАРАТЫ_ЭКЗАМЕН(1).pdf", "content/histology/ПРЕПАРАТЫ_ЭКЗАМЕН(2).pdf"] },
       { num: "33", title: "Коллоквиум по разделу Oрганы выделительной системы, Органы эндокринной системы, Органы мужской половой системы, Органы женской половой системы. Диагностика препаратов", steps: ["Прочитать файлик"], date: "2026-12-14", file: "content/histology/ГИСТА_33.md", pdf: "content/histology/33П.pdf", tasksPdf: ["content/histology/ЗАДАЧИ_33.pdf"] },
       { num: "32", title: "Морфологическая характеристика органов женской половой системы", steps: ["Прочитать файлик", "Решить тест"], date: "2026-12-07", file: "content/histology/ГИСТА_32.md", pdf: "content/histology/32П.pdf" },
       { num: "31", title: "Морфологическая характеристика органов мужской половой системы", steps: ["Прочитать файлик", "Решить тест"], date: "2026-11-28", file: "content/histology/ГИСТА_31.md", pdf: "content/histology/31П.pdf" },
@@ -167,6 +167,8 @@ window.subjects = {
     num: "04", title: "Микробиология",
     author: "Сюзи Петросян",
     topics: [
+      { num: "17", title: "Коллоквиум по темам: Бактериофаги. Генетика бактерий. Антибиотики. Асептика и антисептика", steps: ["Прочитать файлик коллоквиума"], date: "2026-12-23", file: "content/microbio/17.md", shortFile: "content/microbio/17К.md", tabs: ["theory", "short"]},
+      { num: "16", title: "Микробный антагонизм. Антибиотики.", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-12-18", file: "content/microbio/16.md" },
       { num: "15", title: "Генетика микроорганизмов", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-12-12", file: "content/microbio/15.md" },
       { num: "14", title: "Бактериофаги", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-12-05", file: "content/microbio/14.md" },
       { num: "13", title: "Асептика и антисептика", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-11-28", file: "content/microbio/13.md" },
