@@ -167,7 +167,7 @@ window.subjects = {
     num: "04", title: "Микробиология",
     author: "Сюзи Петросян",
     topics: [
-      { num: "17", title: "Коллоквиум по темам: Бактериофаги. Генетика бактерий. Антибиотики. Асептика и антисептика", steps: ["Прочитать файлик коллоквиума"], date: "2026-12-23", file: "content/microbio/17.md", shortFile: "content/microbio/17П.md", tabs: ["theory", "short"]},
+      { num: "17", title: "Коллоквиум по темам: Бактериофаги. Генетика бактерий. Антибиотики. Асептика и антисептика", steps: ["Прочитать файлик коллоквиума"], date: "2026-12-23", file: "content/microbio/17П.md", shortFile: "content/microbio/17.md", tabs: ["theory", "short"]},
       { num: "16", title: "Микробный антагонизм. Антибиотики.", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-12-18", file: "content/microbio/16.md" },
       { num: "15", title: "Генетика микроорганизмов", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-12-12", file: "content/microbio/15.md" },
       { num: "14", title: "Бактериофаги", steps: ["Прочитать файлик", "Выполнить тест"], date: "2026-12-05", file: "content/microbio/14.md" },
